@@ -1,0 +1,23 @@
+import java.io.*; import java.text.*; import java.util.*;
+public class Fake {
+  static void log(String l, String m){ System.out.println("["+new SimpleDateFormat("HH:mm:ss").format(new Date())+"] [Server thread/"+l+"]: "+m); }
+  public static void main(String[] a) throws Exception {
+    log("INFO","Starting minecraft server version 26.4.1"); log("INFO","max heap "+Runtime.getRuntime().maxMemory()/1048576+" MB, cpus "+Runtime.getRuntime().availableProcessors());
+    java.net.ServerSocket ss = new java.net.ServerSocket(Integer.parseInt(props().getProperty("server-port","25565")));
+    Thread burn = new Thread(() -> { long x=0; while(true){ x++; if(x%60000000==0) try{Thread.sleep(40);}catch(Exception e){} } }); burn.setDaemon(true); burn.start();
+    new File("world/region").mkdirs(); try(FileWriter w=new FileWriter("world/level.dat")){w.write("level-one");}
+    Thread.sleep(1200); log("INFO","Preparing spawn area: 100%"); log("INFO","Done (1.234s)! For help, type \"help\"");
+    BufferedReader r = new BufferedReader(new InputStreamReader(System.in,"UTF-8")); String l;
+    while((l=r.readLine())!=null){
+      if(l.equals("stop")){ log("INFO","Stopping the server"); log("INFO","Saving worlds"); Thread.sleep(300); System.exit(0);}
+      else if(l.startsWith("save-all")) { Thread.sleep(200); log("INFO","Saved the game"); }
+      else if(l.startsWith("test-join ")) log("INFO", l.substring(10)+" joined the game");
+      else if(l.startsWith("test-leave ")) log("INFO", l.substring(11)+" left the game");
+      else if(l.startsWith("test-chat ")) log("INFO", l.substring(10));
+      else if(l.equals("test-warn")) log("WARN","Can't keep up! Is the server overloaded? Running 2143ms or 42 ticks behind");
+      else if(l.equals("test-crash")){ log("ERROR","Encountered an unexpected exception"); System.out.println("java.lang.IllegalStateException: boom\n\tat net.minecraft.server.Fake.tick(Fake.java:1)"); System.exit(1);}
+      else log("INFO","ran: "+l);
+    }
+  }
+  static Properties props() throws Exception { Properties p=new Properties(); try(FileInputStream f=new FileInputStream("server.properties")){p.load(f);} return p; }
+}
