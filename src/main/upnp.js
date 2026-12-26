@@ -63,10 +63,11 @@ async function findGateway() {
 async function externalIp(gw) { return /<NewExternalIPAddress>\s*([\d.]+)/i.exec(await soap(gw, 'GetExternalIPAddress'))?.[1] || null; }
 
 const open = new Map();
-async function map(port) {
+async function map(port, udpToo) {
+  const protos = udpToo ? ['TCP', 'UDP'] : ['TCP'];
   const gw = await findGateway();
   if (!gw) throw new UserError('Your router did not answer. UPnP is probably turned off in its settings. Use playit.gg instead, or forward the port by hand.', 'NO_UPNP');
-  const add = (lease) => soap(gw, 'AddPortMapping', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: 'TCP', NewInternalPort: port, NewInternalClient: gw.local, NewEnabled: 1, NewPortMappingDescription: 'BlockDeck Minecraft', NewLeaseDuration: lease });
+  const add = async (lease) => { for (const proto of protos) await soap(gw, 'AddPortMapping', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto, NewInternalPort: port, NewInternalClient: gw.local, NewEnabled: 1, NewPortMappingDescription: 'BlockDeck Minecraft', NewLeaseDuration: lease }); };
   let lease = 7200;
   try { await add(lease); }
   catch (e) {
@@ -74,14 +75,15 @@ async function map(port) {
     else if (e.code === 718) throw new UserError(`Another device in your home already uses port ${port} on the router. Change the port in Settings.`);
     else throw new UserError(`Your router refused to open the port (${e.message}). Use playit.gg instead.`);
   }
-  clearInterval(open.get(port));
+  clearInterval(open.get(port)?.timer);
   // A two-hour lease means the port closes by itself if this PC is switched off.
-  open.set(port, lease ? setInterval(() => add(lease).catch(() => {}), 3600e3) : null);
+  open.set(port, { protos, timer: lease ? setInterval(() => add(lease).catch(() => {}), 3600e3) : null });
   return { router: gw.name };
 }
 async function unmap(port) {
   if (!open.has(port)) return;
-  clearInterval(open.get(port)); open.delete(port);
-  if (gateway) await soap(gateway, 'DeletePortMapping', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: 'TCP' }).catch(() => {});
+  const { protos, timer } = open.get(port);
+  clearInterval(timer); open.delete(port);
+  if (gateway) for (const proto of protos) await soap(gateway, 'DeletePortMapping', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: proto }).catch(() => {});
 }
 module.exports = { map, unmap, findGateway, externalIp, lanIp, isPrivate, parseServices, openPorts: () => [...open.keys()] };

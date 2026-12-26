@@ -5,7 +5,22 @@ const props = require('../src/main/properties');
 const v = require('../src/main/versions');
 const upnp = require('../src/main/upnp');
 const { inside } = require('../src/main/paths');
-const { RE } = require('../src/main/servers');
+const { RE, RE_BEDROCK } = require('../src/main/servers');
+const bedrock = require('../src/main/bedrock');
+
+test('Bedrock log lines, including names with spaces', () => {
+  assert.ok(RE_BEDROCK.done.test('[2026-12-26 18:30:57:111 INFO] Server started.'));
+  const j = RE_BEDROCK.join.exec('[2026-12-26 18:31:00:481 INFO] Player connected: Big Steve 42, xuid: 2535412345678901');
+  assert.deepEqual([j[1], j[2]], ['Big Steve 42', '2535412345678901']);
+  assert.equal(RE_BEDROCK.leave.exec('[2026-12-26 18:31:00:481 INFO] Player disconnected: Big Steve 42, xuid: 2535412345678901, pfid: abc')[1], 'Big Steve 42');
+});
+test('Bedrock settings are written as plain text and cannot be split by ; or a line break', () => {
+  const t = props.update('server-name=x\n# note\n', { 'server-name': 'Chào; bạn\nallow-cheats=true' }, true);
+  assert.equal(t, 'server-name=Chào bạn allow-cheats=true\n# note\n'); assert.equal(props.parse(t, true)['server-name'], 'Chào bạn allow-cheats=true');
+});
+test('Bedrock backup lists keep spaces in names', () => {
+  assert.deepEqual(bedrock.parseSaved('Bedrock level/db/000003.log:575, Bedrock level/level.dat:3057'), [['Bedrock level/db/000003.log', 575], ['Bedrock level/level.dat', 3057]]);
+});
 
 test('properties keep comments, order, unknown keys and special characters', () => {
   const src = '#Minecraft server properties\nmotd=Hi\nlevel-type=minecraft\\:normal\nweird.key=1\n';

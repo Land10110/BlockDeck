@@ -13,7 +13,12 @@ const mock = http.createServer((q, r) => {
     if (q.url === '/claim/exchange' && !mock.early) { mock.early = true; return r.end(JSON.stringify({ status: 'fail', data: 'NotAccepted' })); }
     if (q.url === '/claim/exchange') return ok({ secret_key: 'ab'.repeat(32) });
     agentKeySeen = q.headers.authorization;
-    if (q.url === '/v1/tunnels/create') { tunnels.push({ id: 't1', name: body.name, display_address: 'cool-name.joinmc.link', agent_config: body.origin.data.config }); return ok({ id: 't1' }); }
+    if (q.url === '/v1/tunnels/create') {
+      // The live service refuses any other shape with "failed to parse body".
+      if (body.protocol?.type !== 'tunnel-type' || body.endpoint?.details?.region !== 'global' || body.ports) { r.statusCode = 400; return r.end(JSON.stringify({ status: 'error', data: { type: 'validation', message: 'failed to parse body' } })); }
+      const type = body.protocol.details, id = `t${tunnels.length + 1}`;
+      tunnels.push({ id, name: body.name, tunnel_type: type, display_address: type === 'minecraft-java' ? 'cool-name.joinmc.link' : 'phone-friends.tun.ply.gg:64589', agent_config: body.origin.data.config }); return ok({ id });
+    }
     if (q.url === '/v1/agents/rundata') return ok({ agent_id: 'agent-1', tunnels, pending: [], notices: [], permissions: { account_status: 'verified' } });
     r.statusCode = 404; r.end('{}');
   });
@@ -28,6 +33,7 @@ test('engine', async (t) => {
   fs.symlinkSync(fs.realpathSync(process.env.TEST_JAVA_HOME || javaHome), path.join(paths.java, 'java-25'), 'junction');
   const { Servers, machine } = require('../src/main/servers');
   const { Backups } = require('../src/main/backups'), { Mods } = require('../src/main/mods'), { Tunnel } = require('../src/main/tunnel');
+  const bedrock = require('../src/main/bedrock');
   const procstats = require('../src/main/procstats'), files = require('../src/main/files');
   const m = new Servers(), backups = new Backups(m), mods = new Mods(m);
   const text = []; m.on('log', (_, l) => text.push(...l));
@@ -90,7 +96,33 @@ test('engine', async (t) => {
     mods.toggle(v.id, 'x.jar', false); assert.equal(mods.list(v.id)[0].enabled, false); mods.toggle(v.id, 'x.jar.disabled', true); assert.equal(mods.list(v.id)[0].enabled, true);
     assert.throws(() => mods.toggle(v.id, '..\\server.jar', false)); assert.throws(() => files.read(s.dir, '../../../secret.txt'), /outside/);
   });
-  await t.test('reloading finds the server again', async () => { await m.stop(v.id); const again = new Servers(); again.load(); assert.equal(again.list()[0].name, 'My  Tést!'); });
+  await t.test('Bedrock server', async () => {
+    const b = await m.create({ name: 'Phone; friends', type: 'bedrock', version: '26.71', cores: 2, whitelist: true }), x = m.get(b.id);
+    assert.ok(b.port >= 19132); assert.equal(m.readProps(b.id)['server-name'], 'Phone friends'); assert.equal(m.readProps(b.id)['allow-list'], 'true');
+    try { fs.linkSync(process.execPath, path.join(x.dir, 'bedrock_server.exe')); } catch { fs.copyFileSync(process.execPath, path.join(x.dir, 'bedrock_server.exe')); }
+    fs.copyFileSync(path.join(__dirname, 'fake-bedrock.js'), path.join(x.dir, 'fake.js'));
+    Object.assign(x.cfg, { installed: true, launch: { exe: 'bedrock_server.exe', args: ['fake.js'] } }); x.status = 'offline'; m.checkUpdate = async () => {};
+    await assert.rejects(m.start(b.id), { code: 'EULA' }); m.acceptEula(b.id);
+    await assert.rejects(Servers.prototype.install.call(m, b.id, { type: 'paper', version: '26.4.1' }), /cannot switch/);
+    await m.start(b.id); await until(() => x.status === 'running'); await until(() => fs.existsSync(path.join(x.dir, 'keys', 'server_identity_key.pem')));
+    assert.ok(text.some((l) => /threads 2 name Phone friends/.test(l.t)));
+    m.command(b.id, 'test-line [2026-12-26 18:31:00:481 INFO] Player connected: Big Steve, xuid: 253541'); await until(() => x.players.has('Big Steve'));
+    bedrock.setAdmin(x, '253541', true); bedrock.invite(x, 'Alex Y', true); assert.deepEqual(bedrock.people(x), { admins: [{ name: 'Big Steve', xuid: '253541' }], invited: [{ name: 'Alex Y' }] });
+    fs.mkdirSync(path.join(x.dir, 'behavior_packs', 'vanilla'), { recursive: true }); fs.mkdirSync(path.join(x.dir, 'behavior_packs', 'my pack')); fs.writeFileSync(path.join(x.dir, 'behavior_packs', 'my pack', 'a.json'), '1');
+    const f = await backups.create(b.id); await m.stop(b.id);
+    fs.writeFileSync(path.join(x.dir, 'worlds', 'world', 'level.dat'), 'griefed'); fs.rmSync(path.join(x.dir, 'behavior_packs', 'my pack'), { recursive: true });
+    await new Promise((r) => setTimeout(r, 1100)); await backups.restore(b.id, f);
+    assert.equal(fs.readFileSync(path.join(x.dir, 'worlds', 'world', 'level.dat'), 'utf8'), 'level-one');
+    assert.equal(fs.readFileSync(path.join(x.dir, 'worlds', 'world', 'db', '000003.log'), 'utf8'), 'GOOD');
+    assert.deepEqual(fs.readdirSync(path.join(x.dir, 'behavior_packs')).sort(), ['my pack', 'vanilla']);
+    const u = require('dgram').createSocket('udp4'); await new Promise((r) => u.bind(x.cfg.port, r)); await assert.rejects(m.start(b.id), { code: 'PORT' }); await new Promise((r) => u.close(r));
+    // Same port number as the Java server on purpose: each must keep its own address.
+    const tun = new Tunnel(m); fs.writeFileSync(tun.secretFile, 'secret_key = "' + 'ab'.repeat(32) + '"'); tun.run = async function () { this.proc = { stdin: { end() {} }, kill() {} }; };
+    x.cfg.port = 31877; m.writeProps(x, { 'server-port': 31877 });
+    assert.equal(await tun.open(b.id), 'phone-friends.tun.ply.gg'); assert.equal(tun.addressFor(31877, false), 'cool-name.joinmc.link'); assert.deepEqual(tunnels.map((q) => q.tunnel_type), ['minecraft-java', 'nethernet-with-signaling']); tun.unlink();
+    m.map.delete(b.id);
+  });
+  await t.test('reloading finds the server again', async () => { await m.stop(v.id); const again = new Servers(); again.load(); assert.equal(again.list().find((q) => q.id === v.id).name, 'My  Tést!'); });
   procstats.stop(); mock.close();
   await new Promise((r) => setTimeout(r, 300)); fs.rmSync(path.join(paths.java, 'java-25')); fs.rmSync(base, { recursive: true, force: true });
 });

@@ -3,7 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('./paths');
 const { tar } = require('./java');
-const { UserError } = require('./servers');
+const { UserError, isBedrock } = require('./servers');
+const bedrock = require('./bedrock');
 
 // Things the app can download again; leaving them out keeps backups small.
 const SKIP = new Set(['libraries', 'versions', 'cache', 'bundler', 'logs', 'crash-reports', 'blockdeck.pid', 'blockdeck.json', 'blockdeck.json.tmp', '.fabric']);
@@ -24,6 +25,19 @@ class Backups {
     const file = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}${tag ? `_${tag}` : ''}.zip`;
     const out = path.join(this.dir(id), file), part = path.join(paths.tmp, `backup-${id}-${Date.now()}.zip`);
     const live = s.status === 'running';
+    if (isBedrock(s)) {
+      const stage = `${part}.d`;
+      try {
+        if (live) await bedrock.snapshot(s, stage);
+        else if (s.proc) throw new UserError('Wait until the server has finished starting or stopping.');
+        const items = bedrock.backupItems(s, live ? stage : s.dir);
+        await tar(['-a', '-cf', part, ...items.flatMap(([d, i]) => ['-C', d, i])]);
+        fs.renameSync(part, out);
+      } finally { fs.rmSync(part, { force: true }); fs.rmSync(stage, { recursive: true, force: true }); this.busy.delete(id); }
+      this.last.set(id, Date.now());
+      this.servers.note(s, `Backup saved: ${file}`);
+      return file;
+    }
     try {
       const items = fs.readdirSync(s.dir).filter((f) => !SKIP.has(f) && !f.endsWith('.jar'));
       if (!items.length) throw new UserError('There is nothing to back up yet.');
@@ -49,6 +63,14 @@ class Backups {
     const s = this.servers.get(id), zip = this.file(id, f);
     if (s.proc) throw new UserError('Stop the server before restoring a backup.');
     await this.create(id, 'before-restore');
+    if (isBedrock(s)) {
+      const tmp = path.join(s.dir, `.restore-${Date.now()}`);
+      fs.mkdirSync(tmp);
+      try { await tar(['-xf', zip, '-C', tmp]); await bedrock.layOver(tmp, s.dir); }
+      finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+      this.servers.note(s, `Restored backup ${f}. What you had before is saved as a "before restore" backup.`);
+      return;
+    }
     const tmp = path.join(s.dir, `.restore-${Date.now()}`), old = path.join(s.dir, `.old-${Date.now()}`);
     fs.mkdirSync(tmp); fs.mkdirSync(old);
     const moved = [];

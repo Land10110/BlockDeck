@@ -13,7 +13,8 @@ const files = require('./files');
 const upnp = require('./upnp');
 const procstats = require('./procstats');
 const { getJson } = require('./net');
-const { Servers, machine } = require('./servers');
+const { Servers, machine, isBedrock } = require('./servers');
+const bedrock = require('./bedrock');
 const { Mods } = require('./mods');
 const { Backups } = require('./backups');
 const { Tunnel } = require('./tunnel');
@@ -29,7 +30,7 @@ const send = (...a) => { if (win && !win.isDestroyed()) win.webContents.send('ev
 const trash = (p) => shell.trashItem(p);
 
 // Links the page may open in the real browser.
-const LINK_HOSTS = new Set(['aka.ms', 'www.minecraft.net', 'playit.gg', 'modrinth.com']);
+const LINK_HOSTS = new Set(['aka.ms', 'go.microsoft.com', 'www.minecraft.net', 'playit.gg', 'modrinth.com']);
 function openLink(url) { const u = new URL(url); if (u.protocol === 'https:' && LINK_HOSTS.has(u.hostname)) return shell.openExternal(u.href); }
 
 function keepAwake() {
@@ -44,7 +45,7 @@ servers.on('removed', (id) => send('removed', id));
 tunnel.on('change', (s) => send('tunnel', s));
 servers.on('started', (s) => {
   if (s.cfg.tunnel) tunnel.run().catch(() => {});
-  if (s.cfg.upnp) upnp.map(servers.readPort(s)).then(() => send('network')).catch((e) => servers.note(s, `Port forwarding: ${e.message}`, 'warn'));
+  if (s.cfg.upnp) upnp.map(servers.readPort(s), isBedrock(s)).then(() => send('network')).catch((e) => servers.note(s, `Port forwarding: ${e.message}`, 'warn'));
 });
 servers.on('stopped', (s) => {
   if (s.cfg.upnp) upnp.unmap(servers.readPort(s));
@@ -57,12 +58,24 @@ const api = {
   versions: (type) => versions.list(type), versionNote: (type, v) => versions.note(type, v),
   create: (o) => servers.create(o),
   install: (id, change) => servers.install(id, change),
+  /** Bring a Bedrock server up to the version players' phones already have, and put it back the way it was. */
+  updateBedrock: async (id) => {
+    const s = servers.get(id), was = !!s.proc, version = s.update;
+    if (!version) return;
+    await servers.stop(id);
+    await backups.create(id, 'before-version-change');
+    await servers.install(id, { type: 'bedrock', version });
+    if (was) await servers.start(id);
+  },
+  people: (id) => bedrock.people(servers.get(id)),
+  invite: (id, name, on) => { const s = servers.get(id); bedrock.invite(s, String(name).trim().slice(0, 40), on); if (s.proc) servers.command(id, 'allowlist reload'); },
+  setAdmin: (id, xuid, on) => { const s = servers.get(id); bedrock.setAdmin(s, String(xuid), on); if (s.proc) servers.command(id, 'permission reload'); },
   changeVersion: async (id, change) => { await backups.create(id, 'before-version-change').catch(() => {}); return servers.install(id, change); },
   start: (id) => servers.start(id), stop: (id) => servers.stop(id), restart: (id) => servers.restart(id), kill: (id) => servers.kill(id),
   killLeftover: (id) => servers.killLeftover(id),
   command: (id, c) => servers.command(id, c),
   log: (id) => servers.get(id).log, stats: (id) => servers.get(id).stats,
-  useFreePort: async (id) => { const p = await servers.freePort(); servers.update(id, { properties: { 'server-port': p } }); return p; },
+  useFreePort: async (id) => { const p = await servers.freePort(isBedrock(servers.get(id))); servers.update(id, { properties: { 'server-port': p } }); return p; },
   acceptEula: (id) => servers.acceptEula(id),
   props: (id) => servers.readProps(id),
   update: (id, c) => servers.update(id, c),
@@ -86,7 +99,7 @@ const api = {
   network: async (id) => {
     const s = servers.get(id), port = servers.readPort(s);
     if (s.cfg.upnp && !publicIp) publicIp = (await getJson('https://api.ipify.org?format=json').catch(() => null))?.ip || null;
-    return { port, lan: await upnp.lanIp(), upnpOpen: upnp.openPorts().includes(port), upnpWanted: !!s.cfg.upnp, publicIp, tunnelAddress: tunnel.addressFor(port), tunnel: tunnel.state };
+    return { port, lan: await upnp.lanIp(), upnpOpen: upnp.openPorts().includes(port), upnpWanted: !!s.cfg.upnp, publicIp, tunnelAddress: tunnel.addressFor(port, isBedrock(s)), tunnel: tunnel.state };
   },
   tunnelConnect: () => tunnel.connect((u) => shell.openExternal(u)),
   tunnelCancel: () => tunnel.cancel(), tunnelOpen: (id) => tunnel.open(id), tunnelUnlink: () => tunnel.unlink(),
@@ -97,15 +110,26 @@ const api = {
     const gw = await upnp.findGateway(), ip = gw && (await upnp.externalIp(gw).catch(() => null));
     publicIp = (await getJson('https://api.ipify.org?format=json').catch(() => null))?.ip || ip;
     if (ip && (upnp.isPrivate(ip) || ip !== publicIp)) throw Object.assign(new Error('Your internet provider shares one address between many homes (CGNAT), so port forwarding cannot work here. Use playit.gg instead.'), { code: 'CGNAT' });
-    const r = await upnp.map(port);
+    const r = await upnp.map(port, isBedrock(s));
+    // A Bedrock server has to tell players its public address itself.
+    if (isBedrock(s)) servers.writeProps(s, { 'server-public-ip': publicIp || '' });
     servers.setExtra(id, { upnp: true });
     if (!s.proc) await upnp.unmap(port);
     return { publicIp, router: r.router };
   },
-  upnpOff: async (id) => { const s = servers.get(id); servers.setExtra(id, { upnp: false }); await upnp.unmap(servers.readPort(s)); },
+  upnpOff: async (id) => { const s = servers.get(id); servers.setExtra(id, { upnp: false }); if (isBedrock(s)) servers.writeProps(s, { 'server-public-ip': '' }); await upnp.unmap(servers.readPort(s)); },
   // Ask an outside service whether it can see the server, which is the only honest test.
-  checkOnline: async (address) => {
+  checkOnline: async (address, isB) => {
     if (!/^[A-Za-z0-9.\-]+(:\d{1,5})?$/.test(address)) throw new Error('That address does not look right.');
+    if (isB) {
+      // Ask through the public address, the same first step a phone takes.
+      const host = address.includes(':') ? address : `${address}:19132`;
+      for (const scheme of ['https', 'http']) {
+        const r = await getJson(`${scheme}://${host}/v1/join`, { timeout: 9000 }).catch(() => null);
+        if (r?.version) return { online: true, version: `Bedrock ${r.version}`, players: r.players ?? null };
+      }
+      return { online: false };
+    }
     const r = await getJson(`https://api.mcsrvstat.us/3/${address}`);
     return { online: !!r.online, version: r.version || null, players: r.players?.online ?? null };
   },
@@ -157,6 +181,7 @@ app.on('window-all-closed', () => { tunnel.stop(); procstats.stop(); app.quit();
 app.whenReady().then(() => {
   app.setAppUserModelId('app.blockdeck.desktop');
   createWindow();
+  servers.checkUpdates(); setInterval(() => servers.checkUpdates(), 6 * 3600e3);
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
   tray.setToolTip('BlockDeck');
   tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open BlockDeck', click: show }, { type: 'separator' }, { label: 'Stop servers and quit', click: shutdown }]));

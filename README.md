@@ -1,6 +1,6 @@
 # BlockDeck
 
-Create, run and share Minecraft servers from your own Windows PC.
+Create, run and share Minecraft servers from your own Windows PC. Java (Paper, Purpur, Fabric, Forge, NeoForge, Vanilla) and Bedrock.
 
 ## Install
 
@@ -13,6 +13,8 @@ Needs 64-bit Windows 10 or 11 (or Windows Server 2019 or newer) and at least 4 G
 
 Start a server, open **Play worldwide**, press **Connect playit.gg** and approve it in the browser. Send friends the address that appears.
 
+Bedrock friends enter the address and port 19132 under Play, Servers, Add Server. That works on phones, tablets and Minecraft for Windows. Xbox, PlayStation and Switch cannot type in a server address.
+
 ## Build it yourself
 
     npm install && npx install-electron
@@ -22,8 +24,8 @@ Start a server, open **Play worldwide**, press **Connect playit.gg** and approve
 
 Servers, backups and Java are kept in `%USERPROFILE%\BlockDeck`.
 
-- `src/main`: engine. `servers.js` runs servers, `versions.js` downloads them, `mods.js` is Modrinth, `tunnel.js` is playit.gg, `upnp.js` is router port forwarding, `backups.js` is zips.
+- `src/main`: engine. `servers.js` runs servers, `versions.js` downloads them, `mods.js` is Modrinth, `tunnel.js` is playit.gg, `upnp.js` is router port forwarding, `backups.js` is zips, `bedrock.js` is Mojang's Bedrock server.
 - `src/ui`: the window. It has no direct access to files or programs; it asks `main.js` through `preload.js`.
-- `test/real-install.js`, `test/real-services.js`: manual checks against the live download sites.
+- `test/real-install.js`, `test/real-services.js`, `test/real-bedrock.js`: manual checks against the live download sites.
 
 Not affiliated with Mojang or Microsoft.

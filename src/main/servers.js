@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const net = require('net');
+const dgram = require('dgram');
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const paths = require('./paths');
@@ -10,6 +11,7 @@ const versions = require('./versions');
 const props = require('./properties');
 const procstats = require('./procstats');
 const { ensureJava } = require('./java');
+const bedrock = require('./bedrock');
 
 const CONFIG = 'blockdeck.json';
 const PIDFILE = 'blockdeck.pid';
@@ -33,9 +35,16 @@ const RE = {
   leave: /^[^<]*\]: ([A-Za-z0-9_.*]{1,20}) left the game$/,
   saved: /^[^<]*\]: (Saved the game|Saved the world)/,
 };
+const RE_BEDROCK = {
+  done: /^\[[^\]]* INFO\] Server started\.$/,
+  join: /^\[[^\]]* INFO\] Player connected: (.{1,40}?), xuid: ?(\d*)/,
+  leave: /^\[[^\]]* INFO\] Player disconnected: (.{1,40}?), xuid: ?(\d*)/,
+  saved: /$^/,
+};
+const isBedrock = (s) => !!versions.TYPES[s.cfg.type].bedrock;
 const HINTS = [
   [/agree to the EULA/i, 'Minecraft needs you to accept its EULA before the server can start. Open Settings and accept it there.'],
-  [/FAILED TO BIND TO PORT|Address already in use/i, 'Another program is already using this port. Change the port in Settings, or close the other server.'],
+  [/FAILED TO BIND TO PORT|Address already in use|Network port occupied/i, 'Another program is already using this port. Change the port in Settings, or close the other server.'],
   [/Could not reserve enough space|insufficient memory/i, 'Your PC does not have enough free memory for this server. Lower the RAM in Settings, or close some programs.'],
   [/OutOfMemoryError/i, 'The server ran out of memory. Give it more RAM in Settings.'],
   [/UnsupportedClassVersionError/i, 'A mod or plugin needs a newer Java than this Minecraft version uses. Remove the newest one you added.'],
@@ -68,7 +77,7 @@ class Servers extends EventEmitter {
     fs.renameSync(tmp, path.join(s.dir, CONFIG));
   }
   view(s) {
-    return { ...s.cfg, typeName: versions.TYPES[s.cfg.type].name, addons: versions.TYPES[s.cfg.type].addons, dir: s.dir, status: s.status, hint: s.hint, progress: s.progress, startedAt: s.startedAt || null, players: [...s.players].map(([name, since]) => ({ name, since })), eula: this.eula(s) };
+    return { ...s.cfg, typeName: versions.TYPES[s.cfg.type].name, addons: versions.TYPES[s.cfg.type].addons, bedrock: isBedrock(s), update: s.update || null, known: undefined, dir: s.dir, status: s.status, hint: s.hint, progress: s.progress, startedAt: s.startedAt || null, players: [...s.players].map(([name, since]) => ({ name, since })), eula: this.eula(s) };
   }
   list() { return [...this.map.values()].map((s) => this.view(s)).sort((a, b) => a.createdAt - b.createdAt); }
   changed(s) { this.emit('server', this.view(s)); }
@@ -92,25 +101,30 @@ class Servers extends EventEmitter {
     else if (/^\s+at |^Caused by:|Exception/.test(line)) s.lastLevel = 'error';
     this.push(s, line, s.lastLevel);
 
-    if (s.status === 'starting' && RE.done.test(line)) { s.status = 'running'; s.hint = null; this.changed(s); this.emit('ready', s); }
+    const re = isBedrock(s) ? RE_BEDROCK : RE;
+    if (s.status === 'starting' && re.done.test(line)) { s.status = 'running'; s.hint = null; this.changed(s); this.emit('ready', s);
+      // Keep one identity, or players are asked to trust the server again after every restart.
+      if (isBedrock(s) && !fs.existsSync(path.join(s.dir, 'keys', 'server_identity_key.pem'))) this.command(s.cfg.id, 'serveridentity save');
+    }
+    s.tap?.(line);
     let p;
-    if ((p = RE.join.exec(line))) { s.players.set(p[1], Date.now()); this.changed(s); }
-    else if ((p = RE.leave.exec(line))) { s.players.delete(p[1]); this.changed(s); }
-    if (RE.saved.test(line)) s.onSaved?.();
+    if ((p = re.join.exec(line))) { s.players.set(p[1], Date.now()); if (p[2] && s.cfg.known?.[p[2]] !== p[1]) { s.cfg.known = { ...s.cfg.known, [p[2]]: p[1] }; this.save(s); } this.changed(s); }
+    else if ((p = re.leave.exec(line))) { s.players.delete(p[1]); this.changed(s); }
+    if (re.saved.test(line)) s.onSaved?.();
     if (!line.includes('<')) for (const [re, hint] of HINTS) if (re.test(line)) { s.hint = hint; this.changed(s); break; }
   }
 
   // ---- create / install ----
-  async freePort() {
+  async freePort(udpToo) {
     const used = new Set([...this.map.values()].map((s) => s.cfg.port));
-    let p = 25565; while (used.has(p) || !(await portFree(p))) p++; return p;
+    let p = udpToo ? 19132 : 25565; while (used.has(p) || !(await portFree(p, udpToo))) p++; return p;
   }
   async create(o) {
     const name = String(o.name || '').trim().slice(0, 40);
     if (!name) throw new UserError('Give your server a name.');
     if (!versions.TYPES[o.type]) throw new UserError('Pick a server type.');
     if (!/^\d+(\.\d+)+$/.test(o.version || '')) throw new UserError('Pick a Minecraft version.');
-    const port = await this.freePort();
+    const isB = !!versions.TYPES[o.type].bedrock, port = await this.freePort(isB);
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'server';
     let id = slug; for (let i = 2; fs.existsSync(path.join(paths.servers, id)); i++) id = `${slug}-${i}`;
     const m = machine();
@@ -127,7 +141,11 @@ class Servers extends EventEmitter {
       difficulty: ['peaceful', 'easy', 'normal', 'hard'].includes(o.difficulty) ? o.difficulty : 'normal',
       'level-seed': String(o.seed || '').slice(0, 100), 'online-mode': true, 'white-list': !!o.whitelist, 'enforce-whitelist': !!o.whitelist,
     };
-    fs.writeFileSync(path.join(dir, 'server.properties'), props.update('', p));
+    if (isB) {
+      Object.assign(p, { 'server-name': name, 'level-name': 'world', 'allow-list': !!o.whitelist });
+      for (const k of ['motd', 'white-list', 'enforce-whitelist']) delete p[k];
+    }
+    fs.writeFileSync(path.join(dir, 'server.properties'), props.update('', p, isB));
     if (o.eula === true) this.writeEula(dir);
     const s = this.add(cfg, id);
     s.hint = null;
@@ -146,6 +164,7 @@ class Servers extends EventEmitter {
     if (change) {
       if (!versions.TYPES[change.type] || !/^\d+(\.\d+)+$/.test(change.version)) throw new UserError('Pick a type and version.');
     }
+    if (change && !!versions.TYPES[change.type].bedrock !== isBedrock(s)) throw new UserError('Java and Bedrock worlds are different, so a server cannot switch between them. Create a new server instead.');
     const type = change?.type || s.cfg.type, version = change?.version || s.cfg.version;
     s.status = 'installing'; s.hint = null; s.progress = { text: 'Getting ready', pct: null };
     this.changed(s);
@@ -157,16 +176,16 @@ class Servers extends EventEmitter {
     };
     try {
       this.note(s, `Setting up ${versions.TYPES[type].name} ${version}`);
-      const major = await versions.javaFor(version);
-      const java = await ensureJava(major, onProgress);
+      const major = isBedrock(s) ? null : await versions.javaFor(version);
+      const java = major && (await ensureJava(major, onProgress));
       const r = await versions.install({ type, version, dir: s.dir, java, onProgress, onLine: (l) => this.push(s, l, 'info') });
       Object.assign(s.cfg, { type, version, launch: r.launch, build: String(r.build), javaMajor: major, installed: true });
       this.save(s);
-      s.status = 'offline';
-      this.note(s, `Ready: ${versions.TYPES[type].name} ${version}, build ${r.build}, Java ${major}. Press Start.`);
+      s.status = 'offline'; s.update = null;
+      this.note(s, isBedrock(s) ? `Ready: Bedrock ${version}. Press Start.` : `Ready: ${versions.TYPES[type].name} ${version}, build ${r.build}, Java ${major}. Press Start.`);
     } catch (e) {
       s.status = s.cfg.installed && !change ? 'offline' : 'broken';
-      if (change && s.cfg.installed && s.cfg.launch && fs.existsSync(path.join(s.dir, s.cfg.launch.jar || s.cfg.launch.argsFile))) s.status = 'offline';
+      if (change && s.cfg.installed && s.cfg.launch && fs.existsSync(path.join(s.dir, s.cfg.launch.jar || s.cfg.launch.argsFile || s.cfg.launch.exe))) s.status = 'offline';
       s.hint = e.message;
       this.note(s, `Setup failed: ${e.message}`, 'error');
       throw e;
@@ -184,14 +203,14 @@ class Servers extends EventEmitter {
     try {
       await this.checkLeftover(s);
       const port = this.readPort(s);
-      if (!(await portFree(port))) throw new UserError(`Port ${port} is already in use by another program on this PC.`, 'PORT');
+      if (!(await portFree(port, isBedrock(s)))) throw new UserError(`Port ${port} is already in use by another program on this PC.`, 'PORT');
       const m = machine();
       const memory = clamp(s.cfg.memoryMb, 512, m.totalMb, 2048), cores = clamp(s.cfg.cores, 1, m.cores, m.cores);
-      if (memory > m.freeMb) this.note(s, `Heads up: this server may use ${(memory / 1024).toFixed(1)} GB but only ${(m.freeMb / 1024).toFixed(1)} GB is free right now. Close some programs if it lags.`, 'warn');
-      const java = await ensureJava(s.cfg.javaMajor, (t, p) => { s.progress = { text: t, pct: p }; this.changed(s); });
+      if (!isBedrock(s) && memory > m.freeMb) this.note(s, `Heads up: this server may use ${(memory / 1024).toFixed(1)} GB but only ${(m.freeMb / 1024).toFixed(1)} GB is free right now. Close some programs if it lags.`, 'warn');
+      const java = !isBedrock(s) && await ensureJava(s.cfg.javaMajor, (t, p) => { s.progress = { text: t, pct: p }; this.changed(s); });
       s.progress = null;
-      const fix = await versions.log4jFix(s.cfg.version, s.dir);
-      const args = [
+      const fix = isBedrock(s) ? [] : await versions.log4jFix(s.cfg.version, s.dir);
+      const args = isBedrock(s) ? s.cfg.launch.args || [] : [
         `-Xms${Math.min(1024, memory)}M`, `-Xmx${memory}M`, `-XX:ActiveProcessorCount=${cores}`,
         '-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=200', '-XX:+DisableExplicitGC',
         '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-Dstdin.encoding=UTF-8',
@@ -199,12 +218,14 @@ class Servers extends EventEmitter {
         ...(s.cfg.launch.argsFile ? [`@${s.cfg.launch.argsFile}`] : ['-jar', s.cfg.launch.jar]), 'nogui',
       ];
       if (s.stopping) throw new UserError('Start was cancelled.');
-      this.note(s, `Starting with ${(memory / 1024).toFixed(1)} GB RAM and ${cores} CPU thread${cores > 1 ? 's' : ''}`);
-      const proc = spawn(java, args, { cwd: s.dir, windowsHide: true });
+      if (isBedrock(s)) { // With LAN visibility off the server hides its details, and playit.gg then turns every player away.
+        this.writeProps(s, { 'max-threads': cores, ...(s.cfg.tunnel ? { 'enable-lan-visibility': true } : {}) }); this.checkUpdate(s); }
+      this.note(s, `Starting with ${isBedrock(s) ? '' : `${(memory / 1024).toFixed(1)} GB RAM and `}${cores} CPU thread${cores > 1 ? 's' : ''}`);
+      const proc = spawn(isBedrock(s) ? path.join(s.dir, s.cfg.launch.exe) : java, args, { cwd: s.dir, windowsHide: true });
       s.proc = proc; s.startedAt = Date.now(); s.lastCpu = null;
       this.pipe(s, proc.stdout); this.pipe(s, proc.stderr);
       proc.stdin.on('error', () => {});
-      proc.on('error', (e) => { this.note(s, `Java could not start: ${e.message}`, 'error'); this.ended(s, proc, -1); });
+      proc.on('error', (e) => { this.note(s, `The server program could not start: ${e.message}`, 'error'); this.ended(s, proc, -1); });
       proc.on('close', (code) => this.ended(s, proc, code));
       if (proc.pid) {
         fs.writeFileSync(path.join(s.dir, PIDFILE), String(proc.pid));
@@ -265,13 +286,13 @@ class Servers extends EventEmitter {
     const f = path.join(s.dir, PIDFILE);
     if (!fs.existsSync(f)) return;
     const pid = Number(fs.readFileSync(f, 'utf8'));
-    if (pid && /^java/i.test((await procstats.nameOf(pid)) || '') && !(await portFree(this.readPort(s)))) throw new UserError('This server is still running from last time.', 'LEFTOVER');
+    if (pid && /^(java|bedrock_server)/i.test((await procstats.nameOf(pid)) || '') && !(await portFree(this.readPort(s)))) throw new UserError('This server is still running from last time.', 'LEFTOVER');
     fs.rmSync(f, { force: true });
   }
   async killLeftover(id) {
     const s = this.get(id), f = path.join(s.dir, PIDFILE);
     const pid = Number(fs.existsSync(f) && fs.readFileSync(f, 'utf8'));
-    if (pid && /^java/i.test((await procstats.nameOf(pid)) || '')) process.kill(pid);
+    if (pid && /^(java|bedrock_server)/i.test((await procstats.nameOf(pid)) || '')) process.kill(pid);
     fs.rmSync(f, { force: true });
     await new Promise((r) => setTimeout(r, 1500));
   }
@@ -299,7 +320,8 @@ class Servers extends EventEmitter {
 
   // ---- settings ----
   propFile(s) { return path.join(s.dir, 'server.properties'); }
-  readProps(id) { const f = this.propFile(this.get(id)); return fs.existsSync(f) ? props.parse(fs.readFileSync(f, 'utf8')) : {}; }
+  readProps(id) { const f = this.propFile(this.get(id)); return fs.existsSync(f) ? props.parse(fs.readFileSync(f, 'utf8'), isBedrock(this.get(id))) : {}; }
+  writeProps(s, p) { const f = this.propFile(s); fs.writeFileSync(f, props.update(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '', p, isBedrock(s))); }
   readPort(s) { const n = Number(this.readProps(s.cfg.id)['server-port']); return n > 0 && n < 65536 ? n : s.cfg.port; }
   update(id, { config = {}, properties = {} }) {
     const s = this.get(id), m = machine(), c = s.cfg;
@@ -317,12 +339,18 @@ class Servers extends EventEmitter {
     }
     if (Object.keys(properties).length) {
       for (const k of Object.keys(properties)) if (!/^[\w.\-]+$/.test(k)) throw new UserError('That setting name is not valid.');
-      const f = this.propFile(s);
-      fs.writeFileSync(f, props.update(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '', properties));
+      this.writeProps(s, properties);
     }
     this.save(s); this.changed(s);
     return { needsRestart: !!s.proc };
   }
+  /** Phones and consoles update Minecraft by themselves, and then can only join a server of the same version. */
+  async checkUpdate(s) {
+    if (!isBedrock(s) || !s.cfg.installed) return;
+    const now = await bedrock.latest().catch(() => null), next = now && versions.compare(now, s.cfg.version) > 0 ? now : null;
+    if (next !== (s.update || null)) { s.update = next; this.changed(s); }
+  }
+  checkUpdates() { for (const s of this.map.values()) this.checkUpdate(s); }
   setExtra(id, patch) { const s = this.get(id); Object.assign(s.cfg, patch); this.save(s); this.changed(s); }
   async remove(id, trash) {
     const s = this.get(id);
@@ -332,11 +360,19 @@ class Servers extends EventEmitter {
   }
 }
 
-function portFree(port) {
+async function portFree(port, udpToo) {
+  if (udpToo && !(await udpFree(port))) return false;
   return new Promise((res) => {
     const srv = net.createServer();
     srv.once('error', () => res(false));
     srv.listen({ port, exclusive: true }, () => srv.close(() => res(true)));
   });
 }
-module.exports = { Servers, UserError, machine, portFree, RE };
+function udpFree(port) {
+  return new Promise((res) => {
+    const u = dgram.createSocket('udp4');
+    u.once('error', () => { u.close(); res(false); });
+    u.bind({ port, exclusive: true }, () => u.close(() => res(true)));
+  });
+}
+module.exports = { Servers, isBedrock, RE_BEDROCK, UserError, machine, portFree, RE };

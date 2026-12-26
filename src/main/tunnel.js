@@ -9,7 +9,7 @@ const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const paths = require('./paths');
 const { getJson, download } = require('./net');
-const { UserError } = require('./servers');
+const { UserError, isBedrock } = require('./servers');
 const { version: VERSION } = require('../../package.json');
 
 const API = process.env.BLOCKDECK_PLAYIT_API || 'https://api.playit.gg';
@@ -17,6 +17,12 @@ const AGENT = {
   version: '2.1.1',
   url: 'https://github.com/playit-cloud/playit-agent/releases/download/v2.1.1/playitd-windows-x86_64-signed.exe',
   sha256: '7b39d362b045b929e93c52a389172bfc0f323c4e0578255854391a9478d0b636',
+};
+// Reasons playit.gg gives, in plain words.
+const WHY = {
+  RequiresVerifiedAccount: 'Verify your email address on playit.gg first, then try again.',
+  RequiresPlayitPremium: 'playit.gg only offers this with its paid plan.',
+  'account over port limit': 'Your playit.gg account has no free addresses left. Delete one you do not use on playit.gg.',
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -112,33 +118,46 @@ class Tunnel extends EventEmitter {
       throw e;
     }
     this.agentId = d.agent_id;
-    const tunnels = d.tunnels.map((t) => ({ id: t.id, name: t.name, address: t.display_address, port: Number(t.agent_config?.fields?.find((f) => f.name === 'local_port')?.value) || null, problem: t.disabled_reason || null }));
-    this.set({ phase: this.proc ? 'online' : this.state.phase, tunnels, pending: d.pending?.length || 0, guest: d.permissions?.account_status === 'guest', error: null });
+    const tunnels = d.tunnels.map((t) => ({ id: t.id, name: t.name, address: t.display_address, bedrock: /^nethernet/.test(t.tunnel_type || ''), port: Number(t.agent_config?.fields?.find((f) => f.name === 'local_port')?.value) || null, problem: t.disabled_reason || null }));
+    const waiting = d.pending || [];
+    this.set({ phase: this.proc ? 'online' : this.state.phase, tunnels, pending: waiting.length, waitingNames: waiting.map((t) => t.name), approve: waiting.some((t) => t.status_msg === 'waiting for user'), guest: d.permissions?.account_status === 'guest', error: null });
     return tunnels;
   }
-  addressFor(port) { return this.state.tunnels.find((t) => t.port === port && !t.problem)?.address || null; }
+  /** The tunnel that belongs to this server. A Java and a Bedrock server can share a port number, so check both. */
+  match(port, bedrock) { return this.state.tunnels.find((t) => t.port === port && t.bedrock === bedrock && !t.problem) || null; }
+  addressFor(port, bedrock = false) {
+    const a = this.match(port, bedrock)?.address;
+    // Bedrock players always use 19132, where playit.gg answers. The number it shows carries the game.
+    return a ? (bedrock ? a.replace(/:\d+$/, '') : a) : null;
+  }
 
   /** Give one server a public address. */
   async open(id) {
     const s = this.servers.get(id), port = this.servers.readPort(s);
     if (!this.secret()) throw new UserError('Connect playit.gg first.');
     if (!this.proc) await this.run();
-    let tunnels = await this.refresh();
-    if (!tunnels.some((t) => t.port === port)) {
+    const bedrock = isBedrock(s);
+    await this.refresh();
+    const name = `blockdeck ${id}`.slice(0, 60);
+    if (!this.match(port, bedrock) && !this.state.waitingNames.includes(name)) {
       try {
         await this.call('/v1/tunnels/create', {
-          ports: { type: 'tunnel-type', details: 'minecraft-java' },
-          origin: { type: 'agent', data: { agent_id: this.agentId, config: { fields: [{ name: 'local_ip', value: '127.0.0.1' }, { name: 'local_port', value: String(port) }] } } },
-          enabled: true, alloc: null, name: `blockdeck-${id}`.slice(0, 32), firewall_id: null,
+          name,
+          protocol: { type: 'tunnel-type', details: bedrock ? 'nethernet-with-signaling' : 'minecraft-java' },
+          origin: { type: 'agent', data: { agent_id: null, config: { fields: [{ name: 'local_ip', value: '127.0.0.1' }, { name: 'local_port', value: String(port) }] } } },
+          endpoint: { type: 'region', details: { region: 'global', port: null } },
+          enabled: true,
         });
       } catch (e) {
-        const manual = new UserError(`playit.gg would not create the address automatically (${typeof e.reason === 'string' ? e.reason : e.message}). Create a "Minecraft Java" tunnel on playit.gg with local port ${port}, and it will show up here.`, 'MANUAL');
-        this.servers.setExtra(id, { tunnel: true }); throw manual;
+        const why = typeof e.reason === 'string' ? e.reason : null;
+        this.servers.setExtra(id, { tunnel: true });
+        if (WHY[why]) throw new UserError(WHY[why]);
+        throw new UserError(`playit.gg would not create the address automatically (${why || e.message}). On playit.gg, create a ${bedrock ? '"nethernet-with-signaling"' : '"Minecraft Java"'} tunnel with local port ${port}, and it will show up here.`, 'MANUAL');
       }
-      for (let i = 0; i < 20 && !tunnels.some((t) => t.port === port); i++) { await sleep(1500); tunnels = await this.refresh(); }
+      for (let n = 0; n < 20 && !this.match(port, bedrock) && !this.state.approve; n++) { await sleep(1500); await this.refresh(); }
     }
     this.servers.setExtra(id, { tunnel: true });
-    return this.addressFor(port);
+    return this.addressFor(port, bedrock);
   }
 }
 module.exports = { Tunnel, AGENT };

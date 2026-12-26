@@ -1,8 +1,8 @@
 {
   "name": "blockdeck",
   "productName": "BlockDeck",
-  "version": "1.0.1",
-  "description": "Create, run and share Minecraft servers from your own Windows PC",
+  "version": "1.1.0",
+  "description": "Create, run and share Minecraft Java and Bedrock servers from your own Windows PC",
   "author": "BlockDeck",
   "license": "UNLICENSED",
   "private": true,

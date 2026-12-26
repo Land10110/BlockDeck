@@ -5,6 +5,7 @@ const { spawn } = require('child_process');
 const crypto = require('crypto');
 const { cachedJson, getJson, download } = require('./net');
 const { tar } = require('./java');
+const bedrock = require('./bedrock');
 
 const TYPES = {
   paper: { name: 'Paper', addons: 'plugins', loaders: ['paper', 'spigot', 'bukkit'] },
@@ -13,6 +14,7 @@ const TYPES = {
   neoforge: { name: 'NeoForge', addons: 'mods', loaders: ['neoforge'] },
   forge: { name: 'Forge', addons: 'mods', loaders: ['forge'] },
   vanilla: { name: 'Vanilla', addons: null, loaders: [] },
+  bedrock: { name: 'Bedrock', addons: null, loaders: [], bedrock: true },
 };
 const URLS = {
   mojang: 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json',
@@ -76,6 +78,9 @@ async function list(type) {
     const { promos } = await cachedJson(URLS.forge);
     ids = [...new Set(Object.keys(promos).map((k) => k.replace(/-(latest|recommended)$/, '')))].filter((v) => atLeast(v, '1.12'));
     for (const v of ids) if (!promos[`${v}-recommended`]) beta.add(v);
+  } else if (type === 'bedrock') {
+    // Older than 26.70 cannot be joined by a current game or through a tunnel.
+    ids = (await bedrock.list()).filter((v) => atLeast(v, '1.26.70'));
   } else throw new Error('Unknown server type.');
   return [...new Set(ids)].filter((v) => isRelease(v) && atLeast(v, '1.8')).sort((a, b) => compare(b, a)).map((id) => ({ id, early: beta.has(id) }));
 }
@@ -137,6 +142,7 @@ async function prefetch(installer, dir, onProgress) {
 
 /** Download the server software into `dir`. Returns how to launch it. */
 async function install({ type, version, dir, java, onProgress, onLine }) {
+  if (type === 'bedrock') return bedrock.install({ version, dir, onProgress });
   const jar = path.join(dir, 'server.jar');
   const label = `${TYPES[type].name} ${version}`;
   const prog = (d, t) => onProgress?.(`Downloading ${label}`, t ? d / t : null);

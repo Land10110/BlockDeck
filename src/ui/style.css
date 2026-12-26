@@ -82,7 +82,7 @@ input::placeholder { color: var(--faint); } input[type=range] { width: 100%; acc
 .card { display: grid; gap: 3px; align-content: start; padding: 13px 14px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: inherit; text-align: left; cursor: pointer; } .card:hover { border-color: #596072; }
 .card[aria-checked=true] { border-color: var(--copper); box-shadow: inset 0 0 0 1px var(--copper); background: #2e2b2c; } .card b { font-size: 15px; } .card small { color: var(--soft); font-size: 13px; }
 .summary { position: sticky; top: 0; } .summary dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 14px; margin: 12px 0; } .summary dt { color: var(--soft); } .summary dd { margin: 0; text-align: right; overflow-wrap: anywhere; } .summary .total { border-top: 1px solid var(--line); padding-top: 10px; display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 14px; }
-.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; align-items: start; }
 .addr { display: flex; align-items: center; gap: 12px; } .addr .mono { font-size: 21px; overflow-wrap: anywhere; user-select: text; }
 .hero { max-width: 520px; margin: 12vh auto 0; text-align: center; display: grid; gap: 14px; justify-items: center; } .hero .tile { width: 96px; height: 96px; }
 .editor { width: 100%; height: 52vh; font: 13px/1.55 var(--mono); resize: vertical; white-space: pre; }
