@@ -27,13 +27,13 @@ const machine = () => {
 
 const clamp = (n, lo, hi, dflt) => { n = Math.round(Number(n)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt; };
 
-// What a line from the server means. Player chat always carries "<name>", so excluding "<"
+// What a line from the server means. Minecraft 26 puts "System chat:" in front of some of these. Player chat always carries "<name>", so excluding "<"
 // stops someone faking these by typing them in chat.
 const RE = {
-  done: /^[^<]*\]: Done \([\d.,]+ ?m?s\)!/,
-  join: /^[^<]*\]: ([A-Za-z0-9_.*]{1,20}) joined the game$/,
-  leave: /^[^<]*\]: ([A-Za-z0-9_.*]{1,20}) left the game$/,
-  saved: /^[^<]*\]: (Saved the game|Saved the world)/,
+  done: /^[^<]*\]: (?:System chat: )?Done \([\d.,]+ ?m?s\)!/,
+  join: /^[^<]*\]: (?:System chat: )?([A-Za-z0-9_.*]{1,20}) joined the game$/,
+  leave: /^[^<]*\]: (?:System chat: )?([A-Za-z0-9_.*]{1,20}) left the game$/,
+  saved: /^[^<]*\]: (?:System chat: )?(Saved the game|Saved the world)/,
 };
 const RE_BEDROCK = {
   done: /^\[[^\]]* INFO\] Server started\.$/,
@@ -77,7 +77,7 @@ class Servers extends EventEmitter {
     fs.renameSync(tmp, path.join(s.dir, CONFIG));
   }
   view(s) {
-    return { ...s.cfg, typeName: versions.TYPES[s.cfg.type].name, addons: versions.TYPES[s.cfg.type].addons, bedrock: isBedrock(s), update: s.update && s.update !== s.cfg.skipUpdate ? s.update : null, known: undefined, crossplay: s.cfg.crossplay && !s.cfg.crossplay.paused ? { port: s.cfg.crossplay.port, ready: !!s.crossReady } : null, dir: s.dir, status: s.status, hint: s.hint, progress: s.progress, startedAt: s.startedAt || null, players: [...s.players].map(([name, since]) => ({ name, since })), eula: this.eula(s) };
+    return { ...s.cfg, typeName: versions.TYPES[s.cfg.type].name, addons: versions.TYPES[s.cfg.type].addons, bedrock: isBedrock(s), update: s.update && s.update !== s.cfg.skipUpdate ? s.update : null, known: undefined, discord: s.cfg.discord ? { players: !!s.cfg.discord.players } : null, from: undefined, asking: undefined, crossplay: s.cfg.crossplay && !s.cfg.crossplay.paused ? { port: s.cfg.crossplay.port, ready: !!s.crossReady } : null, dir: s.dir, status: s.status, hint: s.hint, progress: s.progress, startedAt: s.startedAt || null, players: [...s.players].map(([name, since]) => ({ name, since })), eula: this.eula(s) };
   }
   list() { return [...this.map.values()].map((s) => this.view(s)).sort((a, b) => a.createdAt - b.createdAt); }
   changed(s) { this.emit('server', this.view(s)); }
@@ -96,6 +96,8 @@ class Servers extends EventEmitter {
   onLine(s, raw) {
     const line = raw.replace(ANSI, '').replace(/\r/g, '');
     if (!line.trim()) return;
+    // An answer to a question BlockDeck asked by itself does not belong in the console.
+    if (s.asking && s.asking.mine.test(line) && !line.includes('<')) { s.asking.got.push(line); if (s.asking.last.test(line)) s.asking.done(); return; }
     const m = /[\[/ ](INFO|WARN|ERROR|FATAL|SEVERE|WARNING|DEBUG)\]/.exec(line.slice(0, 90));
     if (m) s.lastLevel = /ERROR|FATAL|SEVERE/.test(m[1]) ? 'error' : /WARN/.test(m[1]) ? 'warn' : 'info';
     else if (/^\s+at |^Caused by:|Exception/.test(line)) s.lastLevel = 'error';
@@ -108,8 +110,8 @@ class Servers extends EventEmitter {
     }
     s.tap?.(line);
     let p;
-    if ((p = re.join.exec(line))) { s.players.set(p[1], Date.now()); if (p[2] && s.cfg.known?.[p[2]] !== p[1]) { s.cfg.known = { ...s.cfg.known, [p[2]]: p[1] }; this.save(s); } this.changed(s); }
-    else if ((p = re.leave.exec(line))) { s.players.delete(p[1]); this.changed(s); }
+    if ((p = re.join.exec(line))) { s.players.set(p[1], Date.now()); this.emit('player', s, p[1], true); if (p[2] && s.cfg.known?.[p[2]] !== p[1]) { s.cfg.known = { ...s.cfg.known, [p[2]]: p[1] }; this.save(s); } this.changed(s); }
+    else if ((p = re.leave.exec(line))) { s.players.delete(p[1]); this.emit('player', s, p[1], false); this.changed(s); }
     if (s.cfg.crossplay && !s.crossReady && /^[^<]*\]: [^<]*Registered with the external signaling service/.test(line)) { s.crossReady = true; this.changed(s); }
     if (re.saved.test(line)) s.onSaved?.();
     if (!line.includes('<')) for (const [re, hint] of HINTS) if (re.test(line)) { s.hint = hint; this.changed(s); break; }
@@ -132,7 +134,7 @@ class Servers extends EventEmitter {
     const cfg = {
       name, type: o.type, version: o.version, installed: false, createdAt: Date.now(),
       memoryMb: clamp(o.memoryMb, 1024, m.maxServerMb, 2048), cores: clamp(o.cores, 1, m.cores, Math.min(4, m.cores)),
-      port, autoRestart: true, backupHours: 0, backupKeep: 10,
+      port, autoRestart: true, backupHours: 0, backupKeep: 10, ...o.extra,
     };
     const dir = path.join(paths.servers, id);
     fs.mkdirSync(dir, { recursive: true });
@@ -179,7 +181,9 @@ class Servers extends EventEmitter {
       this.note(s, `Setting up ${versions.TYPES[type].name} ${version}`);
       const major = isBedrock(s) ? null : await versions.javaFor(version);
       const java = major && (await ensureJava(major, onProgress));
-      const r = await versions.install({ type, version, dir: s.dir, java, onProgress, onLine: (l) => this.push(s, l, 'info') });
+      const r = await versions.install({ type, version, dir: s.dir, java, onProgress, onLine: (l) => this.push(s, l, 'info'), want: change ? undefined : s.cfg.wantBuild });
+      s.cfg.launch = r.launch;
+      if ((s.cfg.pack && !s.cfg.pack.done) || s.cfg.from) await this.fillIn?.(s, onProgress);
       Object.assign(s.cfg, { type, version, launch: r.launch, build: String(r.build), javaMajor: major, installed: true });
       this.save(s);
       s.status = 'offline'; s.update = null;
@@ -265,6 +269,11 @@ class Servers extends EventEmitter {
       this.note(s, 'Restarting in 5 seconds.');
       setTimeout(() => { if (s.status === 'crashed' && this.map.has(s.cfg.id)) this.start(s.cfg.id).catch((e) => this.note(s, e.message, 'error')); }, 5000);
     }
+  }
+  /** Ask the server something without showing it in the console. Resolves to null when it stays silent. */
+  ask(id, { cmd, mine, last, read }) {
+    const s = this.get(id); if (s.status !== 'running' || s.asking) return Promise.resolve(null);
+    return new Promise((res) => { const got = [], end = () => { clearTimeout(t); s.asking = null; res(got.length ? read(got) : null); }, t = setTimeout(end, 2500); s.asking = { mine, last, got, done: end }; s.proc.stdin.write(`${cmd}\n`); });
   }
   command(id, text) {
     const s = this.get(id);

@@ -85,7 +85,8 @@ function scene() { const s = app.page === 'server' && cur(); if (s) { World.use(
 function go(page, id, tab) { app.page = page; if (id !== undefined) app.id = id; if (tab) app.tab = tab; render(); }
 const rail = { rows: new Map() };
 function side() {
-  if (!rail.list) { rail.mark = h('i', { class: 'mark', hidden: true }); rail.list = h('div', { class: 'rail' }, rail.mark); rail.add = h('button', { class: 'btn wide', onclick: () => go('new') }, icon('plus'), 'New server'); $('side').append(rail.list, rail.add, h('label', { class: 'check faint', style: 'padding:2px 6px' }, h('span', { class: 'grow' }, 'Glass and motion'), rail.fx = h('input', { type: 'checkbox', checked: !Glass.lite, onchange: () => effects(rail.fx.checked, true) }))); }
+  if (!rail.list) { rail.mark = h('i', { class: 'mark', hidden: true }); rail.list = h('div', { class: 'rail' }, rail.mark); rail.news = h('button', { class: 'btn small wide news', hidden: true, onclick: updateDialog }, icon('sparkle', true), h('span')); rail.add = h('button', { class: 'btn wide', onclick: () => go('new') }, icon('plus'), 'New server'); $('side').append(rail.list, rail.news, rail.add, h('label', { class: 'check faint', style: 'padding:2px 6px' }, h('span', { class: 'grow' }, 'Glass and motion'), rail.fx = h('input', { type: 'checkbox', checked: !Glass.lite, onchange: () => effects(rail.fx.checked, true) }))); }
+  rail.news.hidden = !app.newer; if (app.newer) rail.news.lastChild.textContent = `BlockDeck ${app.newer.version} is out`;
   const list = [...app.servers.values()].sort((a, b) => a.createdAt - b.createdAt);
   for (const [id, r] of rail.rows) if (!app.servers.has(id)) { r.el.remove(); rail.rows.delete(id); }
   for (const s of list) {
@@ -115,7 +116,7 @@ const ABOUT = {
   paper: 'Fast and smooth. Add plugins; friends join with normal Minecraft.', fabric: 'Light mods. Friends often need the same mods.', neoforge: 'Big modern mods. Friends need the same mods.',
   forge: 'Big mods, including older versions. Friends need the same mods.', purpur: 'Paper with many extra switches to play with.', vanilla: 'Exactly what Mojang ships. No mods or plugins.',
 };
-const EDITIONS = [{ key: 'java', icon: 'desktop-tower', title: 'Java', text: 'For friends on a computer: Windows, Mac or Linux. Has mods and plugins.' }, { key: 'bedrock', icon: 'device-mobile', title: 'Bedrock', text: 'For friends on phones, tablets and Minecraft for Windows. No Java mods.' }];
+const EDITIONS = [{ key: 'java', icon: 'desktop-tower', title: 'Java', text: 'For friends on a computer: Windows, Mac or Linux. Has mods and plugins.' }, { key: 'bedrock', icon: 'device-mobile', title: 'Bedrock', text: 'For friends on phones, tablets and Minecraft for Windows. No Java mods.' }, { key: 'pack', icon: 'package', title: 'Modpack', text: 'A ready-made pack with its mods set up, like Cobblemon. Java only.' }];
 const PLANS = [['Small', 2048, 2, '1 to 5 friends, no mods'], ['Medium', 4096, 4, 'Up to 15 friends, or a few mods'], ['Large', 8192, 6, 'Mod packs or a busy server']];
 function radio(list, pick, get) {
   const g = h('div', { class: 'cards', role: 'radiogroup' }), mark = h('i', { class: 'mark', hidden: true }), kids = () => [...g.children].slice(0, -1);
@@ -149,19 +150,19 @@ async function fillVersions(sel, type, keep) {
 function orderPage() {
   const m = app.machine, cap = (mb) => Math.min(mb, m.maxServerMb);
   const o = { name: '', type: 'paper', version: '', memoryMb: cap(4096), cores: Math.min(4, m.cores), gamemode: 'survival', difficulty: 'normal', maxPlayers: 10, seed: '', whitelist: false, eula: false };
-  const sum = h('aside', { class: 'glass summary' }), turning = cube('server'), title = h('h2'), facts = h('div'), note = h('p', { class: 'faint' }), isB = () => o.type === 'bedrock'; let javaType = 'paper';
+  const sum = h('aside', { class: 'glass summary' }), turning = cube('server'), title = h('h2'), facts = h('div'), note = h('p', { class: 'faint' }), isB = () => o.type === 'bedrock', isP = () => !!o.packs; let javaType = 'paper';
   const plan = () => PLANS.find(([, mb, c]) => cap(mb) === o.memoryMb && Math.min(c, m.cores) === o.cores)?.[0] || null;
-  const create = h('button', { class: 'btn go wide big', onclick: () => act(create, async () => { const v = await call('create', o); app.servers.set(v.id, v); go('server', v.id, 'console'); }) }, 'Create server');
+  const create = h('button', { class: 'btn go wide big', onclick: () => act(create, async () => { const v = await (isP() ? call('packCreate', { ...o, pack: o.release?.id }) : call('create', o)); app.servers.set(v.id, v); go('server', v.id, 'console'); }) }, 'Create server');
   const draw = () => {
-    for (const e of javaOnly) e.hidden = isB(); for (const e of bedrockOnly) e.hidden = !isB();
-    create.disabled = !(o.name.trim() && o.version && o.eula);
-    title.textContent = o.name.trim() || 'Your server'; facts.replaceChildren(h('dl', null, ...[['Type', app.types[o.type].name], ['Version', o.version || 'Loading'], ['RAM', isB() ? 'As needed' : gb(o.memoryMb)], ['CPU', `${o.cores} of ${m.cores} threads`], ['Players', o.maxPlayers]].flatMap(([a, b]) => [h('dt', null, a), h('dd', null, String(b))])),
+    for (const e of javaOnly) e.hidden = isB(); for (const e of bedrockOnly) e.hidden = !isB(); typeBox.hidden = isB() || isP(); verBox.hidden = isP(); packBox.hidden = !isP();
+    const picked = isP() ? o.release : o.version; create.disabled = !(o.name.trim() && picked && o.eula);
+    title.textContent = o.name.trim() || 'Your server'; facts.replaceChildren(h('dl', null, ...[...(isP() ? [['Pack', o.pick?.title || 'Not picked'], ['Version', o.release ? `${o.release.name} (${o.release.game})` : '']] : [['Type', app.types[o.type].name], ['Version', o.version || 'Loading']]), ['RAM', isB() ? 'As needed' : gb(o.memoryMb)], ['CPU', `${o.cores} of ${m.cores} threads`], ['Players', o.maxPlayers]].flatMap(([a, b]) => [h('dt', null, a), h('dd', null, String(b))])),
       h('div', { class: 'total' }, h('span', null, 'Per month'), h('b', null, '$0')), h('p', { class: 'faint' }, 'Runs on this PC. Friends can play while it is on.'));
-    why.hidden = !create.disabled; why.replaceChildren( !o.name.trim() ? 'Give it a name to continue.' : !o.version ? 'Pick a version to continue.' : 'Accept the EULA to continue.');
+    why.hidden = !create.disabled; why.replaceChildren( !o.name.trim() ? 'Give it a name to continue.' : !picked ? (isP() ? 'Pick a modpack to continue.' : 'Pick a version to continue.') : 'Accept the EULA to continue.');
     // The world behind the page is the one this name will grow.
     clearTimeout(grow); grow = setTimeout(() => { if (app.page !== 'new') return; const k = slug(o.name); turning.set(k); World.use(k); World.set('new'); }, grow ? 260 : 0);
   };
-  let grow; const why = h('p', { class: 'faint', style: 'margin-top:10px' }); 
+  let grow, verBox; const why = h('p', { class: 'faint', style: 'margin-top:10px' }); 
   const ver = h('select', { onchange: () => { o.version = ver.value; draw(); about(); } });
   const about = async () => { note.textContent = ''; const at = o.version; const t = at && await call('versionNote', o.type, at).catch(() => null); if (o.version === at) note.textContent = t || ''; };
   const load = async () => { const type = o.type, keep = o.version; o.version = ''; draw(); await fillVersions(ver, type, keep); if (o.type === type) { o.version = ver.value; draw(); about(); } };
@@ -170,17 +171,24 @@ function orderPage() {
   const typeBox = h('section', { class: 'glass box section' }, h('h2', null, 'Type'), radio(Object.keys(ABOUT).map((k) => ({ key: k, title: app.types[k].name, text: ABOUT[k] })), (k) => { o.type = javaType = k; load(); }, () => o.type));
   const sameVersion = h('p', { class: 'faint' }, 'Friends need this same version in their Minecraft launcher.'), newest = h('p', { class: 'faint' }, 'Phones update Minecraft by themselves, so the newest version is almost always right. BlockDeck tells you when a new one comes out.');
   const privacy = h('span', null, ' and the ', link('https://go.microsoft.com/fwlink/?LinkId=521839', 'Microsoft Privacy Statement')), noRam = h('p', { class: 'faint' }, 'Bedrock takes only the memory it needs, often well under 2 GB, so there is nothing to set.');
-  const javaOnly = [typeBox, plans, ram, sameVersion], bedrockOnly = [newest, privacy, noRam];
+  // Modpacks: search, pick one, pick its version.
+  const hits = h('div', { class: 'items' }), rel = h('select', { onchange: () => { o.release = o.rels.find((r) => r.id === rel.value); draw(); } }), relBox = h('div', { hidden: true, style: 'max-width:380px' }, field('Pack version', rel)); let seqP = 0, waitP;
+  const choose = async (p, row) => { o.pick = p; o.release = null; for (const r of hits.children) r.setAttribute('aria-pressed', String(r === row)); draw(); relBox.hidden = false; rel.disabled = true; rel.replaceChildren(h('option', { value: '' }, 'Loading versions')); try { const l = await call('packReleases', p.id); if (o.pick !== p) return; o.rels = l; rel.replaceChildren(...l.map((r) => h('option', { value: r.id }, `${r.name}, Minecraft ${r.game}${r.kind === 'release' ? '' : ` (${r.kind})`}`))); rel.disabled = !l.length; o.release = l.find((r) => r.kind === 'release') || l[0] || null; if (o.release) rel.value = o.release.id; else toast(`${p.title} has no version for Fabric, Forge or NeoForge.`, true); if (!o.name.trim()) { o.name = name.value = p.title.slice(0, 40); } draw(); } catch (e) { toast(e.message, true); } };
+  const find = async () => { const my = ++seqP; try { const r = await call('packSearch', pq.value.trim(), 0); if (my !== seqP) return; Motion.fill(hits, r.hits.length ? r.hits.map((p) => { const row = h('button', { class: 'item pick', type: 'button', 'data-k': p.id, 'aria-pressed': String(o.pick?.id === p.id), onclick: () => choose(p, row) }, p.icon?.startsWith('https://cdn.modrinth.com/') ? h('img', { src: p.icon, alt: '', loading: 'lazy' }) : h('span', { class: 'ph' }), h('span', { class: 'grow' }, h('b', null, p.title), h('span', { class: 'faint' }, `  ${count(p.downloads)} downloads`), h('p', { class: 'soft' }, p.description))); return row; }) : [h('div', { class: 'none' }, 'No modpack matches that.')]); } catch (e) { hits.replaceChildren(h('div', { class: 'none' }, e.message)); } };
+  const pq = h('input', { type: 'search', placeholder: 'Search modpacks, for example Cobblemon', oninput: () => { clearTimeout(waitP); waitP = setTimeout(find, 350); } });
+  const packBox = h('section', { class: 'glass box section' }, h('h2', null, 'Modpack'), pq, relBox, h('div', { class: 'picklist' }, hits), h('p', { class: 'faint' }, 'From modrinth.com. Packs need plenty of memory, 6 GB or more for big ones, and friends need the same pack.'));
+  const javaOnly = [plans, ram, sameVersion], bedrockOnly = [newest, privacy, noRam];
   const name = h('input', { type: 'text', maxLength: 40, placeholder: 'Weekend survival', oninput: () => { o.name = name.value; draw(); } });
   const eula = h('input', { type: 'checkbox', onchange: () => { o.eula = eula.checked; draw(); } }), wl = h('input', { type: 'checkbox', onchange: () => (o.whitelist = wl.checked) });
   const max = h('input', { type: 'number', min: 1, max: 500, value: 10, oninput: () => { o.maxPlayers = +max.value || 10; draw(); } }), seed = h('input', { type: 'text', maxLength: 100, placeholder: 'Random', oninput: () => (o.seed = seed.value) });
   sum.append(turning, title, facts, create, why);
   const steps = h('div', { class: 'steps' },
-    h('h1', null, 'New server'),
+    h('div', { class: 'row titlerow' }, h('h1', { class: 'grow' }, 'New server'), h('button', { class: 'btn', onclick: (e) => act(e.currentTarget, importDialog) }, icon('tray-arrow-down'), 'Bring in a server')),
     h('section', { class: 'glass box' }, field('Server name', name)),
-    h('section', { class: 'glass box section' }, h('h2', null, 'Edition'), radio(EDITIONS, (k) => { o.type = k === 'bedrock' ? k : javaType; load(); }, () => (isB() ? 'bedrock' : 'java')), h('p', { class: 'faint' }, 'Java and Bedrock players cannot join each other, so pick the one your friends have.')),
+    h('section', { class: 'glass box section' }, h('h2', null, 'Edition'), radio(EDITIONS, (k) => { o.packs = k === 'pack'; o.type = k === 'bedrock' ? k : javaType; if (isP()) { draw(); find(); if (o.memoryMb < cap(6144)) { o.memoryMb = cap(6144); ram.set(o.memoryMb); plans.draw(); draw(); } } else load(); }, () => (isP() ? 'pack' : isB() ? 'bedrock' : 'java')), h('p', { class: 'faint' }, 'Java and Bedrock players cannot join each other, so pick the one your friends have.')),
     typeBox,
-    h('section', { class: 'glass box section' }, h('h2', null, 'Minecraft version'), h('div', { style: 'max-width:280px' }, ver), sameVersion, newest, note),
+    packBox,
+    verBox = h('section', { class: 'glass box section' }, h('h2', null, 'Minecraft version'), h('div', { style: 'max-width:280px' }, ver), sameVersion, newest, note),
     h('section', { class: 'glass box section' }, h('h2', null, 'Specs'), plans, h('div', { class: 'two' }, ram, cpu), noRam, h('p', { class: 'faint' }, `${m.cpu}. BlockDeck keeps 3 GB back so Windows stays usable.`)),
     h('section', { class: 'glass box section' }, h('h2', null, 'World'), h('div', { class: 'two' }, field('Game mode', select([['survival', 'Survival'], ['creative', 'Creative'], ['adventure', 'Adventure']], 'survival', (v) => (o.gamemode = v))), field('Difficulty', select([['peaceful', 'Peaceful'], ['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']], 'normal', (v) => (o.difficulty = v))), field('Most players at once', max), field('World seed', seed)),
       h('label', { class: 'check' }, wl, h('span', null, 'Only people I invite can join ', h('span', { class: 'faint' }, '(whitelist; you add names on the Players tab)')))),
@@ -190,14 +198,14 @@ function orderPage() {
 }
 
 // ---------- server page ----------
-const TABS = { console: ['Console', 'terminal-window'], players: ['Players', 'users-three'], addons: ['Mods', 'puzzle-piece'], world: ['Play worldwide', 'globe-hemisphere-west'], files: ['Files', 'folder-open'], backups: ['Backups', 'clock-counter-clockwise'], settings: ['Settings', 'sliders-horizontal'] };
+const TABS = { console: ['Console', 'terminal-window'], players: ['Players', 'users-three'], land: ['World', 'sun-horizon'], addons: ['Mods', 'puzzle-piece'], world: ['Worldwide', 'globe-hemisphere-west'], automate: ['Automate', 'robot'], backups: ['Backups', 'clock-counter-clockwise'], files: ['Files', 'folder-open'], settings: ['Settings', 'sliders-horizontal'] };
 function serverPage() {
   const id = app.id, first = cur(), name = h('h1'), state = h('span'), kind = h('span', { class: 'soft' }), addr = h('button', { class: 'btn small mono addrbtn', hidden: true }, icon('copy'), h('span')), power = h('div', { class: 'power' }), note = h('div', { class: 'note glass', hidden: true }), body = h('div', { class: 'body' });
   const drop = h('i', { class: 'drop1' }), dock = h('div', { class: 'dock', role: 'tablist' }, h('i', { class: 'under' }), drop), tabs = new Map();
   for (const [k, [label, ic]] of Object.entries(TABS)) if (k !== 'addons' || first.addons) { const b = h('button', { role: 'tab', id: `tab-${k}`, title: label, onclick: () => pick(k) }, icon(ic), icon(ic, true), h('span', { class: 'txt' }, k === 'addons' && first.addons === 'plugins' ? 'Plugins' : label)); b.children[0].classList.add('out'); b.children[1].classList.add('fil'); tabs.set(k, b); dock.append(b); }
   dock.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; const all = [...tabs.keys()], k = all[(all.indexOf(app.tab) + d + all.length) % all.length]; pick(k); tabs.get(k).focus(); });
   $('main').replaceChildren(h('header', { class: 'head' }, tile(id), h('div', { class: 'grow' }, name, h('div', { class: 'meta' }, state, kind, addr)), power), note, dock, body);
-  Glass.lens(drop, { rim: 15, depth: 40, split: .16, also: 'saturate(1.5) brightness(1.12)' });
+  Glass.lens(drop, { rim: 15, depth: 40, split: .16, also: 'saturate(1.5) brightness(.94)' });
   const mark = (glide) => { const b = tabs.get(app.tab), was = drop.getBoundingClientRect(); for (const [k, t] of tabs) { t.setAttribute('aria-selected', String(k === app.tab)); t.tabIndex = k === app.tab ? 0 : -1; } drop.style.left = `${b.offsetLeft}px`; drop.style.width = `${b.offsetWidth}px`; if (glide) Motion.glide(drop, was, 620); };
   new ResizeObserver(() => dock.isConnected && mark(false)).observe(dock);
   const pick = (k) => { if (k === app.tab) return; const all = [...tabs.keys()], way = all.indexOf(k) > all.indexOf(app.tab) ? 1 : -1; app.tab = k; mark(true); open(way); };
@@ -226,7 +234,7 @@ function serverPage() {
     app.hooks = { head: draw, server: draw }; body.className = 'body'; body.ondrop = body.ondragover = body.ondragleave = null; body.replaceChildren(); if (app.tab === 'addons' && !cur().addons) app.tab = 'console';
     const m = $('main'); if (m.scrollTop > dock.offsetTop - 46) m.scrollTop = dock.offsetTop - 46;
     const shown = () => { const p = body.querySelector('.stack')?.children || body.children; if (way) for (const [i, e] of [...p].entries()) Motion.run(e, [{ transform: `translateX(${way * 46}px)` }, { transform: 'none' }], 560, Motion.SOFT, Math.min(i, 5) * 34); else Motion.rise(p); };
-    Promise.resolve(({ console: consoleTab, players, addons, world, files, backups, settings })[app.tab](body)).then(() => body.isConnected && shown());
+    Promise.resolve(({ console: consoleTab, players, land, addons, world, automate, files, backups, settings })[app.tab](body)).then(() => body.isConnected && shown());
   };
   mark(false); draw(); open(); Motion.rise([$('main').firstChild, dock]); network(id).then(draw).catch(() => {});
 }
@@ -261,13 +269,19 @@ function consoleTab(body) {
   lines.addEventListener('scroll', () => { stick = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40; if (stick) jump.hidden = true; });
   const add = (list) => {
     const f = document.createDocumentFragment();
-    for (const l of list) if (l.n > last) { last = l.n; f.append(h('div', { class: l.k }, l.t)); }
+    for (const l of list) if (l.n > last) { last = l.n; const e = h('div', { class: l.k }, l.t); e.l = l; if (!fits(l)) e.hidden = true; f.append(e); }
     if (!f.childNodes.length) return;
     lines.querySelector('.empty')?.remove(); lines.append(f);
     while (lines.childElementCount > 2000) lines.firstChild.remove();
     stick ? bottom() : (jump.hidden = false);
   };
   const past = []; let at = 0;
+  // Find: hide every line that does not match.
+  const kinds = { all: 'Everything', bad: 'Problems', chat: 'Chat' }; let kind = 'all', word = ''; const isChat = (t) => /\]: (?:System chat: )?(?:\[Not Secure\] )?(?:<[^>]+>|\[Server\]) | joined the game| left the game|Player (dis)?connected: /.test(t);
+  const fits = (l) => (!word || l.t.toLowerCase().includes(word)) && (kind === 'all' || (kind === 'bad' ? l.k === 'warn' || l.k === 'error' : l.k === 'cmd' ? /^say /.test(l.t) : isChat(l.t)));
+  const sift = () => { for (const e of lines.children) if (e.l) e.hidden = !fits(e.l); stick = true; bottom(); };
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Show' }, Object.entries(kinds).map(([k, t]) => h('button', { 'aria-pressed': String(k === kind), onclick: (e) => { kind = k; for (const b of seg.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); sift(); } }, t))), look = h('input', { type: 'search', placeholder: 'Find in console', 'aria-label': 'Find in console', oninput: () => { word = look.value.trim().toLowerCase(); sift(); } });
+  const grab = h('button', { class: 'btn small round', title: 'Copy what is shown', 'aria-label': 'Copy what is shown', onclick: () => { const t = [...lines.children].filter((e) => e.l && !e.hidden).slice(-400).map((e) => e.l.t).join('\n'); call('copy', t); toast('Copied the console.'); } }, icon('copy'));
   const input = h('input', { type: 'text', spellcheck: false, 'aria-label': 'Command', onkeydown: (e) => {
     if (e.key === 'Enter') send();
     else if (e.key === 'ArrowUp' && at > 0) { e.preventDefault(); input.value = past[--at]; } else if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(past.length, at + 1); input.value = past[at] || ''; }
@@ -276,10 +290,14 @@ function consoleTab(body) {
   const cpu = vital('CPU', (p) => `${Math.round(p.cpu)}%`, (p) => p.cpu, () => 100, () => `of ${cur().cores} threads`), ram = vital('Memory', (p) => gb1(p.mb), (p) => p.mb, () => (cur().bedrock ? 2048 : cur().memoryMb * 1.25), () => (cur().bedrock ? 'takes what it needs' : `${gb(cur().memoryMb)} for the game`));
   const who = h('div', { class: 'num' }), up = h('div', { class: 'num' }), names = h('div', { class: 'faint' });
   const live = () => { const c = cur(); if (!c) return; const on = ['starting', 'running', 'stopping'].includes(c.status); input.disabled = go2.disabled = !on; input.placeholder = on ? 'Type a command, for example: time set day' : 'Start the server to send commands'; who.textContent = c.players.length; names.textContent = c.players.map((p) => p.name).join(', ') || 'Nobody yet'; const min = c.startedAt ? Math.floor((Date.now() - c.startedAt) / 60000) : 0; up.textContent = !c.startedAt ? 'Off' : min < 60 ? `${min} min` : `${Math.floor(min / 60)}h ${min % 60}m`; if (!on) { cpu.clear(); ram.clear(); } };
-  body.append(h('div', { class: 'console glass' }, h('div', { class: 'lineswrap' }, lines, jump), h('div', { class: 'prompt' }, input, go2)), h('aside', { class: 'vitals' }, cpu.el, ram.el, h('div', { class: 'vital glass pair' }, h('div', null, h('h3', null, 'Players'), who, names), h('div', null, h('h3', null, 'On for'), up))));
+  body.append(h('div', { class: 'console glass' }, h('div', { class: 'tools' }, seg, look, grab), h('div', { class: 'lineswrap' }, lines, jump), h('div', { class: 'prompt' }, input, go2)), h('aside', { class: 'vitals' }, cpu.el, ram.el, h('div', { class: 'vital glass pair' }, h('div', null, h('h3', null, 'Players'), who, names), h('div', null, h('h3', null, 'On for'), up))));
   lines.append(h('div', { class: 'empty' }, 'Nothing here yet. Press Start and the server will talk to you here.'));
+  // Lag: how much of each game tick (50 ms) the server needs. Asked only while this page is open and in front.
+  const lagN = h('div', { class: 'num' }, 'Off'), lagT = h('div', { class: 'faint' }), lagCard = h('div', { class: 'vital glass lag' }, icon('gauge'), h('div', { class: 'grow' }, h('h3', null, 'Lag'), lagN, lagT)); body.querySelector('.vitals').insertBefore(lagCard, body.querySelector('.pair')); lagCard.hidden = s.bedrock;
+  const lag = async () => { if (!body.contains(lagCard)) return clearInterval(lagLoop); if (cur()?.status !== 'running') { lagN.textContent = 'Off'; lagT.textContent = ''; lagCard.dataset.is = ''; return; } if (document.hidden || document.body.classList.contains('idle')) return; const r = await call('lag', id).catch(() => null); if (r === false) { lagCard.hidden = true; clearInterval(lagLoop); return; } if (!r) return; const bad = r.tps < 15 ? 2 : r.tps < 19 || r.ms > 40 ? 1 : 0; lagCard.dataset.is = bad; lagN.textContent = ['Smooth', 'A bit slow', 'Lagging'][bad]; lagT.textContent = r.ms == null ? `${r.tps.toFixed(1)} of 20 ticks a second` : `${r.ms < 10 ? r.ms.toFixed(1) : Math.round(r.ms)} ms of 50 used per tick`; };
+  const lagLoop = setInterval(lag, 10000); setTimeout(lag, 900);
   live(); const timer = setInterval(() => (body.contains(up) ? live() : clearInterval(timer)), 15000);
-  const head = app.hooks.head; app.hooks.server = () => { head?.(); live(); };
+  const head = app.hooks.head; let wasOn = cur().status; app.hooks.server = () => { head?.(); live(); if (cur()?.status !== wasOn) { wasOn = cur()?.status; lag(); } };
   app.hooks.log = (sid, l) => sid === id && add(l); app.hooks.stats = (sid, p) => { if (sid === id) { cpu.push(p); ram.push(p); } };
   call('log', id).then((l) => { const early = last; if (early) { lines.replaceChildren(); last = 0; } add(l); }); call('stats', id).then((l) => { if (cur()?.startedAt) l.forEach((p) => { cpu.push(p); ram.push(p); }); });
 }
@@ -302,7 +320,7 @@ function players(body) {
   const id = app.id, online = h('div', { class: 'items' }), lists = h('div', { class: 'two' }), name = h('input', { type: 'text', maxLength: 30, placeholder: 'Player name', spellcheck: false, style: 'max-width:240px' });
   const run = async (cmd, n, done) => { if (!/^[A-Za-z0-9_.*]{1,20}$/.test(n)) throw new Error('Type a Minecraft player name first.'); await call('command', id, cmd.replace('%', n)); toast(done.replace('%', n)); setTimeout(saved, 900); };
   const cmdBtn = (label, cmd, done, cls = '') => { const b = h('button', { class: `btn small ${cls}`, onclick: () => act(b, () => run(cmd, name.value.trim(), done)) }, label); return b; };
-  const draw = () => { const s = cur(); Motion.fill(online, (s.players.length ? s.players.map((p) => h('div', { class: 'item', 'data-k': p.name }, h('div', { class: 'grow' }, h('b', null, p.name), h('div', { class: 'faint' }, `Here for ${since(p.since)}`)), ...[['Make admin', 'op %', '% is now an admin'], ['Kick', 'kick %', 'Kicked %'], ['Ban', 'ban %', 'Banned %']].map(([t, c, d]) => h('button', { class: `btn small${t === 'Ban' ? ' bad' : ''}`, onclick: () => (t === 'Ban' ? ask(`Ban ${p.name}?`, 'They cannot come back until you unban them.', 'Ban', () => run(c, p.name, d), true) : act(null, () => run(c, p.name, d))) }, t)))) : [h('div', { class: 'none' }, s.status === 'running' ? 'Nobody is playing right now.' : 'Start the server to see who is playing.')])); };
+  const draw = () => { const s = cur(); Motion.fill(online, (s.players.length ? s.players.map((p) => h('div', { class: 'item', 'data-k': p.name }, h('div', { class: 'grow' }, h('b', null, p.name), h('div', { class: 'faint' }, `Here for ${since(p.since)}`)), h('button', { class: 'btn small', onclick: () => playerMenu(p.name) }, 'More'), ...[['Make admin', 'op %', '% is now an admin'], ['Kick', 'kick %', 'Kicked %'], ['Ban', 'ban %', 'Banned %']].map(([t, c, d]) => h('button', { class: `btn small${t === 'Ban' ? ' bad' : ''}`, onclick: () => (t === 'Ban' ? ask(`Ban ${p.name}?`, 'They cannot come back until you unban them.', 'Ban', () => run(c, p.name, d), true) : act(null, () => run(c, p.name, d))) }, t)))) : [h('div', { class: 'none' }, s.status === 'running' ? 'Nobody is playing right now.' : 'Start the server to see who is playing.')])); };
   const saved = async () => {
     const read = async (f) => { try { return JSON.parse(await call('fileRead', id, f)).map((x) => x.name).filter(Boolean); } catch { return []; } };
     const all = await Promise.all(['ops.json', 'whitelist.json', 'banned-players.json'].map(read));
@@ -320,19 +338,29 @@ function bedrockPlayers(body) {
       box('Invited', p.invited.map((a) => h('div', { class: 'item' }, h('span', { class: 'grow' }, a.name), h('button', { class: 'btn small', onclick: () => act(null, async () => { await call('invite', id, a.name, false); await saved(); }) }, 'Remove'))), 'Empty'));
   };
   const quote = (n) => `"${n.replace(/"/g, '')}"`;
-  const draw = () => { const s = cur(); Motion.fill(online, (s.players.length ? s.players.map((p) => h('div', { class: 'item', 'data-k': p.name }, h('div', { class: 'grow' }, h('b', null, p.name), h('div', { class: 'faint' }, `Here for ${since(p.since)}`)), h('button', { class: 'btn small', onclick: () => act(null, async () => { await call('command', id, `op ${quote(p.name)}`); toast(`${p.name} is now an admin`); setTimeout(saved, 900); }) }, 'Make admin'), h('button', { class: 'btn small bad', onclick: () => act(null, async () => { await call('command', id, `kick ${quote(p.name)}`); toast(`Kicked ${p.name}`); }) }, 'Kick'))) : [h('div', { class: 'none' }, s.status === 'running' ? 'Nobody is playing right now.' : 'Start the server to see who is playing.')])); };
+  const draw = () => { const s = cur(); Motion.fill(online, (s.players.length ? s.players.map((p) => h('div', { class: 'item', 'data-k': p.name }, h('div', { class: 'grow' }, h('b', null, p.name), h('div', { class: 'faint' }, `Here for ${since(p.since)}`)), h('button', { class: 'btn small', onclick: () => playerMenu(p.name) }, 'More'), h('button', { class: 'btn small', onclick: () => act(null, async () => { await call('command', id, `op ${quote(p.name)}`); toast(`${p.name} is now an admin`); setTimeout(saved, 900); }) }, 'Make admin'), h('button', { class: 'btn small bad', onclick: () => act(null, async () => { await call('command', id, `kick ${quote(p.name)}`); toast(`Kicked ${p.name}`); }) }, 'Kick'))) : [h('div', { class: 'none' }, s.status === 'running' ? 'Nobody is playing right now.' : 'Start the server to see who is playing.')])); };
   const add = h('button', { class: 'btn small', onclick: () => act(add, async () => { const n = name.value.trim(); if (!n) throw new Error('Type a gamertag first.'); await call('invite', id, n, true); name.value = ''; await saved(); toast(`Invited ${n}`); }) }, 'Invite');
   body.append(h('div', { class: 'stack' }, h('section', { class: 'glass box section' }, h('h2', null, 'Playing now'), online), h('section', { class: 'glass box section' }, h('h2', null, 'Invite a player'), h('div', { class: 'row' }, name, add), h('p', { class: 'faint' }, 'Invites only matter while "Only invited players can join" is on in Settings. Bedrock has no ban button: to keep someone out, turn that on and remove them here. Commands like time and give also need "Allow commands" in Settings.')), lists));
   draw(); act(null, saved); const head = app.hooks.head; app.hooks.server = () => { head?.(); draw(); };
 }
 
+/** What friends must install, as one file they can open. */
+function friendBox(id) {
+  const box = h('section', { class: 'glass box section' }, h('div', { class: 'row' }, icon('gift', true), h('h2', { class: 'grow' }, 'Friend pack')), h('p', { class: 'soft' }, 'Friends need the same mods as this server, or the game drops them while joining. Make one file with everything, send it to them, and they open it.')), what = h('p', { class: 'faint' }, 'Checking your mods.');
+  const make = (plain) => async (e) => act(e.currentTarget, async () => { const r = await call('friendPack', id, plain); if (r) toast(`Saved a pack with ${r.mods} mod${r.mods === 1 ? '' : 's'}${r.address && !plain ? ' and your server address' : ''}. Send that file to your friends.`); });
+  const row = h('div', { class: 'row' }, h('button', { class: 'btn go', onclick: make(false) }, icon('gift', true), 'Make a friend pack'), h('button', { class: 'btn', onclick: make(true) }, 'Just the mods (.zip)'));
+  box.append(what, row, h('p', { class: 'faint' }, 'They open the .mrpack file with the free ', link('https://modrinth.com/app', 'Modrinth App'), ' or ', link('https://prismlauncher.org/', 'Prism Launcher'), '. It sets up the right Minecraft, the mods and your server in their list. For other launchers, send the .zip.'));
+  box.load = () => call('friendInfo', id).then((f) => { if (!box.isConnected) return; box.hidden = !f.mods.length; what.replaceChildren(h('b', null, `${f.mods.length} mod${f.mods.length === 1 ? '' : 's'}: `), f.mods.slice(0, 12).join(', ') + (f.mods.length > 12 ? ` and ${f.mods.length - 12} more` : ''), f.skip.length ? `. Not needed by friends: ${f.skip.slice(0, 6).join(', ')}.` : '.', f.pack ? h('span', null, ' This server runs ', link(`https://modrinth.com/modpack/${f.pack.slug}`, `${f.pack.title} ${f.pack.version}`), ', so friends can also install that pack.') : ''); }).catch((e) => { what.textContent = e.message; });
+  return box;
+}
+
 function addons(body) {
   const id = app.id, word = cur().addons, one = word.slice(0, -1), mine = h('div', { class: 'items' }), found = h('div', { class: 'items' }), more = h('button', { class: 'btn', hidden: true, onclick: () => search(true) }, 'Show more');
-  let offset = 0, have = new Set(), seq = 0;
+  let offset = 0, have = new Set(), seq = 0, asked = false;
   const pic = (u) => (u && u.startsWith('https://cdn.modrinth.com/') ? h('img', { src: u, alt: '', loading: 'lazy' }) : h('span', { class: 'ph' }));
   const restart = () => cur().startedAt && toast('Restart the server to use the change.');
   const list = async () => {
-    const l = await call('mods', id); have = new Set(l.map((m) => m.projectId).filter(Boolean));
+    pack?.load(); const l = await call('mods', id); if (!asked && l.some((m) => !m.projectId)) { asked = true; call('modNames', id).then((more) => more && mine.isConnected && list()).catch(() => {}); } have = new Set(l.map((m) => m.projectId).filter(Boolean));
     Motion.fill(mine, (l.length ? l.map((m) => h('div', { class: `item${m.enabled ? '' : ' off'}`, 'data-k': m.file.replace(/\.disabled$/, '') }, pic(m.icon), h('div', { class: 'grow' }, h('b', null, m.name), h('div', { class: 'faint' }, [m.version, size(m.size)].filter(Boolean).join(', '), m.clientToo && h('span', { class: 'tag' }, '  Players need it too'))),
       h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => { await call('modToggle', id, m.file, !m.enabled); await list(); restart(); }) }, m.enabled ? 'Turn off' : 'Turn on'), h('button', { class: 'btn small bad', onclick: (e) => act(e.target, async () => { await call('modRemove', id, m.file); await list(); restart(); }) }, 'Remove'))) : [h('div', { class: 'none' }, `No ${word} yet. Search below, or drop .jar files here.`)]));
   };
@@ -347,7 +375,8 @@ function addons(body) {
   };
   let wait; const q = h('input', { type: 'search', placeholder: `Search ${word} for ${cur().typeName} ${cur().version}`, oninput: () => { clearTimeout(wait); wait = setTimeout(search, 350); } });
   const upd = h('button', { class: 'btn small', onclick: () => act(upd, async () => { const u = await call('modUpdates', id); if (!u.length) return toast('Everything is up to date.'); ask(`Update ${u.length} ${u.length > 1 ? word : one}?`, u.map((x) => `${x.name} to ${x.version}`).join(', '), 'Update', async () => { for (const x of u) await call('modInstall', id, x.projectId); await list(); toast('Updated.'); restart(); }); }) }, 'Check for updates');
-  body.append(h('div', { class: 'stack' }, h('section', { class: 'glass box section' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, `Your ${word}`), upd, h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => { if ((await call('modPick', id)).length) { await list(); restart(); } }) }, 'Add .jar file')), mine), h('section', { class: 'glass box section' }, h('h2', null, `Find ${word}`), q, found, h('div', null, more), h('p', { class: 'faint' }, 'From modrinth.com. Only versions that match your server are shown, and anything a mod depends on is added with it.'))));
+  const pack = word === 'mods' ? friendBox(id) : null;
+  body.append(h('div', { class: 'stack' }, pack, h('section', { class: 'glass box section' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, `Your ${word}`), upd, h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => { if ((await call('modPick', id)).length) { await list(); restart(); } }) }, 'Add .jar file')), mine), h('section', { class: 'glass box section' }, h('h2', null, `Find ${word}`), q, found, h('div', null, more), h('p', { class: 'faint' }, 'From modrinth.com. Only versions that match your server are shown, and anything a mod depends on is added with it.'))));
   body.ondragover = (e) => { e.preventDefault(); body.classList.add('drop'); }; body.ondragleave = () => body.classList.remove('drop');
   body.ondrop = (e) => { e.preventDefault(); body.classList.remove('drop'); if (app.tab !== 'addons') return; const f = [...e.dataTransfer.files].map((x) => window.deck.pathOf(x)); act(null, async () => { await call('modAdd', id, f); await list(); restart(); }); };
   list().then(() => search()).catch((e) => toast(e.message, true));
@@ -414,7 +443,7 @@ function backups(body) {
   const id = app.id, el = h('div', { class: 'items' });
   const list = async () => { const l = await call('backups', id); Motion.fill(el, (l.length ? l.map((b) => h('div', { class: 'item', 'data-k': b.file }, h('div', { class: 'grow' }, h('b', null, when(b.at)), h('div', { class: 'faint' }, [size(b.size), b.auto && 'automatic', b.safety && 'made before a big change'].filter(Boolean).join(', '))), h('button', { class: 'btn small', onclick: () => ask('Go back to this backup?', `The world returns to ${when(b.at)}. What you have now is backed up first.`, 'Restore', async () => { await call('backupRestore', id, b.file); await list(); toast('Backup restored.'); }) }, 'Restore'), h('button', { class: 'btn small bad', onclick: () => ask('Delete this backup?', 'It goes to the Recycle Bin.', 'Delete', async () => { await call('backupRemove', id, b.file); await list(); }, true) }, 'Delete'))) : [h('div', { class: 'none' }, 'No backups yet. Make one before adding mods or changing version.')])); };
   const now = h('button', { class: 'btn go', onclick: () => act(now, async () => { now.textContent = 'Backing up'; try { await call('backupNow', id); await list(); toast('Backup saved.'); } finally { now.textContent = 'Back up now'; } }) }, 'Back up now');
-  body.append(h('div', { class: 'stack' }, h('section', { class: 'glass box section' }, h('div', { class: 'row' }, now, h('button', { class: 'btn', onclick: () => call('backupFolder', id) }, 'Open folder')), h('div', { style: 'max-width:300px' }, field('Automatic backups while the server is on', select([['0', 'Off'], ['1', 'Every hour'], ['6', 'Every 6 hours'], ['12', 'Every 12 hours'], ['24', 'Every day']], String(cur().backupHours), (v) => act(null, () => call('update', id, { config: { backupHours: +v } }))), 'Keeps the newest 10.'))), h('section', { class: 'glass box section' }, h('h2', null, 'Saved backups'), el)));
+  body.append(h('div', { class: 'stack' }, h('section', { class: 'glass box section' }, h('div', { class: 'row' }, now, h('button', { class: 'btn', onclick: () => call('backupFolder', id) }, 'Open folder')), h('div', { style: 'max-width:300px' }, field('Automatic backups while the server is on', select([['0', 'Off'], ['1', 'Every hour'], ['6', 'Every 6 hours'], ['12', 'Every 12 hours'], ['24', 'Every day']], String(cur().backupHours), (v) => act(null, () => call('update', id, { config: { backupHours: +v } }))), 'Keeps the newest 10.'))), h('section', { class: 'glass box section' }, h('h2', null, 'Saved backups'), el), h('section', { class: 'glass box section' }, h('h2', null, 'Move to another PC'), h('p', { class: 'soft' }, 'Save the whole server as one file: world, mods and settings. On the other PC, open BlockDeck, press New server, then Bring in a server.'), h('div', null, h('button', { class: 'btn', onclick: (e) => act(e.currentTarget, async () => { if (await call('exportServer', id)) toast('Saved. Copy that file to the other PC.'); }) }, icon('export'), 'Save as one file')))));
   act(null, list);
 }
 
@@ -443,7 +472,79 @@ async function settings(body) {
     h('section', { class: 'glass box section' }, h('h2', null, 'Specs'), field('Server name', name), h('div', { class: 'two' }, !s.bedrock && slider('RAM', 1024, m.maxServerMb, 512, s.memoryMb, gb, (v) => (cfg.memoryMb = v)), slider('CPU threads', 1, m.cores, 1, s.cores, String, (v) => (cfg.cores = v))), h('label', { class: 'check' }, auto, h('span', null, 'Start again by itself after a crash'))),
     h('section', { class: 'glass box section' }, h('h2', null, 'Game'), h('div', { class: 'two' }, text), h('div', { class: 'two' }, checks), !('view-distance' in p) && !s.bedrock && h('p', { class: 'faint' }, 'More settings appear after the server has started once.'), h('div', null, save)),
     h('section', { class: 'glass box section' }, h('h2', null, 'Version'), h('div', { class: 'two' }, field('Type', types), field('Minecraft version', ver)), h('p', { class: 'faint' }, s.bedrock ? `Now: Bedrock ${s.version}. Friends need the same version, so keep this on the newest.` : `Now: ${s.typeName} ${s.version}, build ${s.build || 'unknown'}, Java ${s.javaMajor || '?'}. Reinstalling the same version gets the newest build.`), h('div', null, swap)),
+    !s.bedrock && iconBox(id),
     h('section', { class: 'glass box section' }, h('h2', null, 'Delete server'), h('p', { class: 'soft' }, 'The world and settings go to the Recycle Bin. Backups stay.'), h('div', null, h('button', { class: 'btn bad', onclick: () => ask(`Delete ${s.name}?`, 'The server folder goes to the Recycle Bin.', 'Delete server', () => call('remove', id), true) }, 'Delete server')))));
+}
+
+// ---------- world, player menu, automation ----------
+/** A row of choices that send a command at once. */
+const choices = (list, press) => h('div', { class: 'row' }, list.map(([k, t, ic]) => h('button', { class: 'btn', onclick: (e) => press(k, e.currentTarget, t) }, ic && icon(ic), t)));
+function land(body) {
+  const id = app.id, s0 = cur(), needsOn = [], run = (action, a, said) => (btn) => act(btn, async () => { await call('control', id, action, a); toast(said); });
+  const press = (action, key, extra) => (k, b, t) => run(action, { [key]: k, ...extra }, `${t}: done.`)(b);
+  const live = h('section', { class: 'glass box section' }, h('h2', null, 'Right now'), h('div', { class: 'two' },
+    h('div', { class: 'field' }, h('span', null, 'Time'), choices([['day', 'Day'], ['noon', 'Noon'], ['night', 'Night']], press('time', 'to'))),
+    h('div', { class: 'field' }, h('span', null, 'Weather'), choices([['clear', 'Clear'], ['rain', 'Rain'], ['thunder', 'Storm']], press('weather', 'to')))),
+    h('div', { class: 'field' }, h('span', null, 'Difficulty'), choices([['peaceful', 'Peaceful'], ['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']], press('difficulty', 'to'))));
+  const rule = (k, t, help) => h('div', { class: 'rule' }, h('div', { class: 'grow' }, h('b', null, t), h('div', { class: 'faint' }, help)), choices([['on', 'On'], ['off', 'Off']], (v, b) => run('rule', { rule: k, on: v === 'on' }, `${t}: ${v}.`)(b)));
+  const rules = h('section', { class: 'glass box section' }, h('h2', null, 'Rules'), h('div', { class: 'rules' }, rule('keepInventory', 'Keep items when you die', 'Nobody loses their things.'), rule('time', 'Freeze the time', 'The sun stays where it is.'), rule('weather', 'Freeze the weather', 'It never changes by itself.'), rule('griefing', 'Stop monsters breaking blocks', 'Creepers no longer wreck builds.'), rule('hurt', 'Stop players hurting each other', 'Peace between friends.')));
+  const say = h('input', { type: 'text', maxLength: 200, placeholder: 'Message to everyone playing', onkeydown: (e) => { if (e.key === 'Enter') send.click(); } }), shout = (big) => (e) => act(e.currentTarget, async () => { await call('control', id, 'say', { text: say.value, big }); say.value = ''; toast('Sent.'); }), send = h('button', { class: 'btn go', onclick: shout(false) }, icon('paper-plane-tilt', true), 'Send'), title = h('button', { class: 'btn', onclick: shout(true) }, 'Show it big');
+  const seed = h('input', { type: 'text', maxLength: 100, placeholder: 'Seed, or leave empty for a random world' }), off = h('p', { class: 'tag', style: 'white-space:normal' }, 'Start the server to use these.'), stopFirst = h('p', { class: 'tag', style: 'white-space:normal' }, 'Stop the server to change its world.');
+  const use = (folder) => (e) => act(e.currentTarget, async () => { const r = await call('worldPick', id, folder); if (r) toast(`Your world is in place${r.version ? ` (from Minecraft ${r.version})` : ''}. Press Start.`); });
+  const mine = h('section', { class: 'glass box section' }, h('h2', null, 'Use a different world'), stopFirst, h('p', { class: 'soft' }, `Bring a world you already have${s0.bedrock ? '' : ', like one from single player'}, or grow a new one. The current world is backed up first.`),
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: use(false) }, icon('tray-arrow-down'), s0.bedrock ? 'World file (.mcworld, .zip)' : 'World file (.zip)'), h('button', { class: 'btn', onclick: use(true) }, icon('folder'), 'World folder')),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, seed), h('button', { class: 'btn', onclick: () => ask('Grow a new world?', 'The current world is backed up, then removed. Everyone starts from nothing.', 'New world', async () => { await call('newWorld', id, seed.value); toast('Done. Press Start to grow it.'); }, true) }, icon('mountains'), 'New world')));
+  const chat = h('section', { class: 'glass box section' }, h('h2', null, 'Talk to everyone'), h('div', { class: 'row' }, h('div', { class: 'grow' }, say), send, title));
+  body.append(h('div', { class: 'stack' }, off, live, chat, rules, mine));
+  const draw = () => { const on = cur()?.status === 'running', idle = ['offline', 'crashed'].includes(cur()?.status); off.hidden = on; stopFirst.hidden = idle; for (const b of [live, rules, chat]) for (const x of b.querySelectorAll('button,input')) x.disabled = !on; for (const x of mine.querySelectorAll('button,input')) x.disabled = !idle; };
+  draw(); const head = app.hooks.head; app.hooks.server = () => { head?.(); draw(); };
+}
+function playerMenu(name) {
+  const id = app.id, s = cur(), others = s.players.map((p) => p.name).filter((n) => n !== name), item = h('input', { type: 'text', maxLength: 60, placeholder: 'Item, for example diamond', list: null }), many = h('input', { type: 'number', min: 1, max: 64, value: 1, style: 'width:88px', 'aria-label': 'How many' });
+  const go = (action, a, said) => (e) => act(e?.currentTarget, async () => { await call('control', id, action, { name, ...a }); toast(said); });
+  const to = others.length ? select(others.map((n) => [n, n]), others[0], () => {}) : null;
+  const close = dialog(h('h2', null, name),
+    h('div', { class: 'field' }, h('span', null, 'Game mode'), choices([['survival', 'Survival'], ['creative', 'Creative'], ['adventure', 'Adventure'], ...(s.bedrock ? [] : [['spectator', 'Spectator']])], (k, b, t) => act(b, async () => { await call('control', id, 'gamemode', { name, to: k }); toast(`${name} is in ${t.toLowerCase()} mode.`); }))),
+    h('div', { class: 'field' }, h('span', null, 'Give'), h('div', { class: 'row left' }, h('div', { class: 'grow' }, item), many, h('button', { class: 'btn', onclick: (e) => go('give', { item: item.value, amount: many.value }, `Gave ${item.value || 'it'} to ${name}.`)(e) }, icon('gift'), 'Give'))),
+    to && h('div', { class: 'field' }, h('span', null, 'Teleport to'), h('div', { class: 'row left' }, h('div', { class: 'grow' }, to), h('button', { class: 'btn', onclick: (e) => go('teleport', { target: to.value }, `Moved ${name} to ${to.value}.`)(e) }, 'Go'))),
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: go('heal', {}, `${name} is healed and fed.`) }, icon('heart', true), 'Heal and feed'), h('button', { class: 'btn', onclick: () => close() }, 'Close')));
+}
+async function automate(body) {
+  const id = app.id, s = cur(), a = { restartAt: '', emptyStop: 0, withApp: false, tasks: [], ...s.auto }, up = await call('startup').catch(() => ({ can: false, on: false })); if (app.id !== id || app.tab !== 'automate') return;
+  const save = (said) => call('setAuto', id, a).then(() => said && toast(said)).catch((e) => toast(e.message, true)), sw = (on, fn) => { const c = h('input', { type: 'checkbox', checked: on, onchange: () => fn(c.checked, c) }); return c; };
+  const at = h('input', { type: 'time', value: a.restartAt || '05:00', disabled: !a.restartAt, 'aria-label': 'Restart time', style: 'max-width:150px', onchange: () => { a.restartAt = at.value; save(`Restarts every day at ${at.value}.`); } });
+  const line = (c, t, help, extra) => h('div', { class: 'rule' }, h('label', { class: 'check grow' }, c, h('span', null, h('b', null, t), h('div', { class: 'faint' }, help))), extra);
+  const tasks = h('div', { class: 'items' }), every = select([['10', 'Every 10 minutes'], ['30', 'Every 30 minutes'], ['60', 'Every hour'], ['180', 'Every 3 hours'], ['360', 'Every 6 hours']], '30', () => {}), what = h('input', { type: 'text', maxLength: 200, placeholder: 'say Remember to vote! (or any command)' });
+  const drawTasks = () => Motion.fill(tasks, a.tasks.length ? a.tasks.map((t, i) => h('div', { class: 'item', 'data-k': `${t.every}|${t.run}` }, h('div', { class: 'grow' }, h('span', { class: 'mono' }, t.run), h('div', { class: 'faint' }, `Every ${t.every < 60 ? `${t.every} minutes` : t.every === 60 ? 'hour' : `${t.every / 60} hours`} while the server is on`)), h('button', { class: 'btn small bad', onclick: () => { a.tasks.splice(i, 1); drawTasks(); save('Removed.'); } }, 'Remove'))) : [h('div', { class: 'none' }, 'Nothing repeats yet.')]);
+  const d = s.discord, hook = h('input', { type: 'password', autocomplete: 'off', placeholder: d ? 'Connected. Paste a new link to change it' : 'https://discord.com/api/webhooks/...', 'aria-label': 'Discord webhook link' }), joins = sw(!!d?.players, () => { if (cur().discord) call('setDiscord', id, '', joins.checked).then(() => toast('Saved.')).catch((e) => toast(e.message, true)); });
+  const conn = h('button', { class: 'btn go', onclick: () => act(conn, async () => { await call('setDiscord', id, hook.value.trim(), joins.checked); toast('Connected. Look for a hello in your channel.'); reopen(); }) }, icon('discord-logo', true), d ? 'Change' : 'Connect'), reopen = () => { body.replaceChildren(); automate(body); };
+  body.append(h('div', { class: 'stack' },
+    h('section', { class: 'glass box section' }, h('h2', null, 'On and off'), h('div', { class: 'rules' },
+      line(sw(!!a.restartAt, (on) => { a.restartAt = on ? at.value : ''; at.disabled = !on; save(on ? `Restarts every day at ${at.value}.` : 'No daily restart.'); }), 'Restart every day', 'Keeps long-running servers quick. Players get a warning first.', at),
+      line(sw(!!a.emptyStop, (on) => { a.emptyStop = on ? 30 : 0; save(on ? 'Stops after 30 minutes with nobody playing.' : 'Stays on when empty.'); }), 'Stop when nobody plays for 30 minutes', 'Saves power. Friends cannot join until you start it again.'),
+      line(sw(a.withApp, (on) => { a.withApp = on; save(on ? 'Starts together with BlockDeck.' : 'Starts only when you press Start.'); }), 'Start this server when BlockDeck opens', 'No need to press Start.'),
+      line(sw(up.on, (on, c) => call('setStartup', on).then(() => toast(on ? 'BlockDeck opens with Windows, next to the clock.' : 'BlockDeck no longer opens with Windows.')).catch((e) => { c.checked = !on; toast(e.message, true); })), 'Open BlockDeck when Windows starts', 'For all servers. Together with the switch above, your server is on whenever this PC is.'))),
+    h('section', { class: 'glass box section' }, h('h2', null, 'Repeat a message or command'), h('div', { class: 'row' }, h('div', { class: 'grow' }, what), h('div', { style: 'width:190px' }, every), h('button', { class: 'btn', onclick: () => { const r = what.value.trim(); if (!r) return toast('Type a message or command first.', true); a.tasks.push({ every: +every.value, run: r.replace(/^\//, '') }); what.value = ''; drawTasks(); save('Added.'); } }, icon('plus'), 'Add')), tasks),
+    h('section', { class: 'glass box section' }, h('div', { class: 'row' }, icon('discord-logo', true), h('h2', { class: 'grow' }, 'Discord'), d && h('span', { class: 'state running' }, 'Connected')), h('p', { class: 'soft' }, 'Tell your Discord channel when the server goes on or off, with the address to join.'), h('p', { class: 'faint' }, 'In Discord: channel settings, Integrations, Webhooks, New Webhook, Copy Webhook URL. ', link('https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks', 'Show me how'), '. Treat that link like a password.'),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, hook), conn, d && h('button', { class: 'btn bad', onclick: () => act(null, async () => { await call('setDiscord', id, null); toast('Discord is disconnected.'); reopen(); }) }, 'Disconnect')), h('label', { class: 'check' }, joins, h('span', null, 'Also say when someone joins or leaves')))));
+  drawTasks();
+}
+function iconBox(id) {
+  const pic = h('img', { alt: '', width: 64, height: 64, class: 'srvicon' }), show = () => call('icon', id).then((u) => { pic.src = u || skin(id).iso; pic.style.opacity = u ? 1 : .45; }).catch(() => {});
+  const block = async () => { const c = h('canvas', { width: 64, height: 64 }), im = new Image(); im.src = skin(id).iso; await im.decode(); const g = c.getContext('2d'); g.drawImage(im, 1, 0, 62, 64); await call('iconSet', id, c.toDataURL()); }; const said = () => { show(); toast(cur().startedAt ? 'Saved. Restart the server to show it.' : 'Saved.'); }; show();
+  return h('section', { class: 'glass box section' }, h('h2', null, 'Picture in the server list'), h('div', { class: 'row' }, pic, h('div', { class: 'grow soft' }, 'Friends see this next to the server name in Minecraft.'), h('button', { class: 'btn', onclick: (e) => act(e.currentTarget, async () => { if (await call('iconPick', id)) said(); }) }, icon('image'), 'Pick a picture'), h('button', { class: 'btn', onclick: (e) => act(e.currentTarget, async () => { await block(); said(); }) }, icon('cube'), 'Use my block')));
+}
+async function importDialog() {
+  const p = await call('importPick'); if (!p) return; if (p.kind === 'world') return toast('That is a world, not a whole server. Make a server first, then add it on its World tab.', true);
+  const m = app.machine, o = { type: p.type || 'paper', version: p.version || '', memoryMb: Math.min(4096, m.maxServerMb), cores: Math.min(4, m.cores), eula: false }, ver = h('select', { onchange: () => { o.version = ver.value; } }), other = p.kind === 'other';
+  const type = other && select(Object.entries(app.types).map(([k, t]) => [k, t.name]), o.type, async (v) => { o.type = v; await fillVersions(ver, v, o.version); o.version = ver.value; }); if (other) fillVersions(ver, o.type).then(() => (o.version = ver.value));
+  const box = h('input', { type: 'checkbox', onchange: () => { o.eula = box.checked; ok.disabled = !o.eula; } }), ok = h('button', { class: 'btn go', disabled: true, onclick: () => { close(); act(null, async () => { const v = await call('importServer', p.file, o); app.servers.set(v.id, v); go('server', v.id, 'console'); }); } }, 'Bring it in');
+  const close = dialog(h('h2', null, `Bring in ${p.name}`), h('p', { class: 'soft' }, other ? 'Pick the same type and version this server ran before.' : `${app.types[p.type].name} ${p.version}, with its world, mods and settings.`), other && h('div', { class: 'two' }, field('Type', type), field('Minecraft version', ver)), h('p', { class: 'faint' }, 'Mods are programs. Only bring in servers from people you trust.'), h('label', { class: 'check' }, box, h('span', null, 'I have read and accept the ', link('https://aka.ms/MinecraftEULA', 'Minecraft EULA'))), h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => close() }, 'Cancel'), ok));
+}
+function updateDialog() {
+  const n = app.newer, on = [...app.servers.values()].some((s) => s.startedAt), bar = h('div', { class: 'bar', hidden: true, style: 'width:100%' }, h('i')), go2 = h('button', { class: 'btn go', onclick: async () => { go2.disabled = true; bar.hidden = false; app.hooks.newer = (p) => { bar.firstChild.style.width = `${(p || 0) * 100}%`; }; try { await call('updateNow'); } catch (e) { $('dialog').close(); toast(e.message, true); } } }, 'Update now');
+  const lines = n.notes.replace(/\*\*/g, '').split('\n').filter((l) => l.trim()).slice(0, 14).map((l) => h('p', { class: /^- /.test(l) ? 'soft' : '' }, l.replace(/^- /, '• ')));
+  const close = dialog(h('h2', null, `BlockDeck ${n.version}`), h('div', { class: 'notes' }, lines), on && h('p', { class: 'tag', style: 'white-space:normal' }, 'Your running servers stop first, with the world saved.'), h('p', { class: 'faint' }, `You have ${app.version}. Servers and worlds stay. The installer opens when the download is done.`), bar, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => close() }, 'Later'), go2));
 }
 
 // ---------- events ----------
@@ -452,11 +553,12 @@ window.deck.on((name, a, b) => {
   else if (name === 'removed') { app.servers.delete(a); app.net.delete(a); if (app.id === a) { app.id = null; go('home'); } else side(); }
   else if (name === 'log') app.hooks.log?.(a, b); else if (name === 'stats') app.hooks.stats?.(a, b);
   else if (name === 'tunnel' || name === 'network') { if (a) app.tunnel = a; if (app.page === 'server') (app.hooks.tunnel || (() => network(app.id).then(() => app.hooks.head?.()).catch(() => {})))(); }
+  else if (name === 'newer') { app.newer = a; side(); } else if (name === 'newerPct') app.hooks.newer?.(a);
   else if (name === 'quitting') dialog(h('h2', null, 'Saving and stopping your servers'), h('div', { class: 'bar wait' }, h('i')));
 });
 let ok = false; try { ok = World.init($('world')); } catch (e) { console.warn(e.message); } World.ok = ok; if (!ok) $('world').hidden = true;
 $('main').addEventListener('scroll', () => $('main').classList.toggle('moved', $('main').scrollTop > 60), { passive: true });
 for (const [e, idle] of [['blur', true], ['focus', false]]) window.addEventListener(e, () => document.body.classList.toggle('idle', idle));
 window.addEventListener('dragover', (e) => e.preventDefault()); window.addEventListener('drop', (e) => e.preventDefault());
-call('boot').then((b) => { Object.assign(app, { machine: b.machine, types: b.types, tunnel: b.tunnel });
+call('boot').then((b) => { Object.assign(app, { newer: b.newer, version: b.version, machine: b.machine, types: b.types, tunnel: b.tunnel });
   const kept = localStorage.getItem('glass'); effects(kept ? kept === '1' : b.gpu !== false && World.ok); for (const s of b.servers) app.servers.set(s.id, s); render(); }).catch((e) => toast(e.message, true));

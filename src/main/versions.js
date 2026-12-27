@@ -147,7 +147,7 @@ async function prefetch(installer, dir, onProgress) {
 }
 
 /** Download the server software into `dir`. Returns how to launch it. */
-async function install({ type, version, dir, java, onProgress, onLine }) {
+async function install({ type, version, dir, java, onProgress, onLine, want }) {
   if (type === 'bedrock') return bedrock.install({ version, dir, onProgress });
   const jar = path.join(dir, 'server.jar');
   const label = `${TYPES[type].name} ${version}`;
@@ -174,7 +174,7 @@ async function install({ type, version, dir, java, onProgress, onLine }) {
   }
   if (type === 'fabric') {
     const [loaders, installers] = await Promise.all([cachedJson(`${URLS.fabric}/loader`), cachedJson(`${URLS.fabric}/installer`)]);
-    const loader = (loaders.find((l) => l.stable) || loaders[0]).version;
+    const loader = loaders.find((l) => l.version === want)?.version || (loaders.find((l) => l.stable) || loaders[0]).version;
     const inst = (installers.find((l) => l.stable) || installers[0]).version;
     await download(`${URLS.fabric}/loader/${version}/${loader}/${inst}/server/jar`, jar, { onProgress: prog });
     return { launch: { jar: 'server.jar' }, build: loader };
@@ -183,13 +183,13 @@ async function install({ type, version, dir, java, onProgress, onLine }) {
   // Forge and NeoForge ship an installer that builds the server in place.
   let build, url, rel, full;
   if (type === 'neoforge') {
-    build = (await neoforgeBuilds()).get(version);
+    build = want || (await neoforgeBuilds()).get(version);
     if (!build) throw new Error(`NeoForge has no build for ${version}.`);
     full = build; rel = ['net', 'neoforged', 'neoforge'];
     url = `${URLS.neoforgeFiles}/${build}/neoforge-${build}-installer.jar`;
   } else {
     const { promos } = await cachedJson(URLS.forge);
-    build = promos[`${version}-recommended`] || promos[`${version}-latest`];
+    build = want || promos[`${version}-recommended`] || promos[`${version}-latest`];
     if (!build) throw new Error(`Forge has no build for ${version}.`);
     full = `${version}-${build}`; rel = ['net', 'minecraftforge', 'forge'];
     url = `${URLS.forgeFiles}/${full}/forge-${full}-installer.jar`;

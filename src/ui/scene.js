@@ -87,7 +87,7 @@ void main(){
     for (let k = 0; k < N * N * biome[5]; k++) { const a = Math.floor(rnd() * N), b = Math.floor(rnd() * N), h = hs[i(a, b)]; if (h <= 10 || h > 21) continue; const s = 2 + Math.floor(rnd() * 3); for (const [dx, dz, up] of [[0, 0, s + 1], [1, 0, s], [-1, 0, s], [0, 1, s], [0, -1, s], [1, 1, s - 2], [-1, 1, s - 2], [1, -1, s - 2], [-1, -1, s - 2]]) if (up > 0) { const j = i(a + dx, b + dz) * 4; out[j] = Math.max(out[j], h + up); out[j + 1] = 3; } }
     return { biome, out, hs, i };
   }
-  const MOOD = { offline: [-.42, 0, 0], installing: [-.20, 0, .25], starting: [.04, 0, .55], running: [.13, 0, 1], stopping: [.0, 0, .3], crashed: [-.06, 1, 0], broken: [-.10, .8, 0], home: [-.03, 0, .4], new: [.06, 0, .5] };
+  const MOOD = { offline: [-.42, 0, 0], installing: [-.20, 0, .25], starting: [.04, 0, .55], running: [.13, 0, 1], stopping: [.0, 0, .3], crashed: [-.06, 1, 0], broken: [-.10, .8, 0], home: [-.03, 0, .4], new: [-.05, 0, .32] };
   const TEAL = [.32, .88, .70], COPPER = [1, .52, .26];
   let busy = true, gl, prog, U = {}, cv, land, seed = null, raf = 0, last = 0, still = 0, light = false, focus = true;
   const now = { day: -.42, mood: 0, beam: 0, col: [...COPPER], x: 0, z: 0, yaw: 0, pit: 0, push: 0 }, want = { day: -.42, mood: 0, beam: 0, col: [...COPPER], yaw: 0, pit: 0, lamps: 0 };

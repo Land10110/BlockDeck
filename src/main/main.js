@@ -19,10 +19,18 @@ const { Mods } = require('./mods');
 const { Backups } = require('./backups');
 const { Tunnel } = require('./tunnel');
 const { Crossplay } = require('./crossplay');
+const packsApi = require('./packs');
+const { Move } = require('./move');
+const { Automation, tidy } = require('./automation');
+const controls = require('./controls');
+const discord = require('./discord');
+const updates = require('./updates');
 
 const servers = new Servers();
 servers.load();
 const mods = new Mods(servers), backups = new Backups(servers), tunnel = new Tunnel(servers), crossplay = new Crossplay(servers, mods);
+const packs = new packsApi.Packs(servers, mods), move = new Move(servers, backups), automation = new Automation(servers);
+servers.fillIn = async (s, onProgress) => { if (s.cfg.pack && !s.cfg.pack.done) await packs.unpack(s, onProgress); if (s.cfg.from) await move.unpack(s, onProgress); };
 servers.envFor = async (s) => {
   await crossplay.freshen(s);
   const c = s.cfg.crossplay;
@@ -32,6 +40,7 @@ servers.envFor = async (s) => {
 };
 const changeVersion = require('./upgrade')({ servers, mods, backups, crossplay });
 
+let newer = null; const HIDDEN = process.argv.includes('--hidden');
 let win = null, tray = null, quitting = false, awake = null, publicIp = null;
 const ICON = path.join(__dirname, '..', '..', 'build', 'icon.png');
 const PAGE = path.join(__dirname, '..', 'ui', 'index.html');
@@ -39,7 +48,7 @@ const send = (...a) => { if (win && !win.isDestroyed()) win.webContents.send('ev
 const trash = (p) => shell.trashItem(p);
 
 // Links the page may open in the real browser.
-const LINK_HOSTS = new Set(['aka.ms', 'go.microsoft.com', 'www.minecraft.net', 'playit.gg', 'modrinth.com']);
+const LINK_HOSTS = new Set(['aka.ms', 'go.microsoft.com', 'www.minecraft.net', 'support.discord.com', 'prismlauncher.org', 'playit.gg', 'modrinth.com']);
 function openLink(url) { const u = new URL(url); if (u.protocol === 'https:' && LINK_HOSTS.has(u.hostname)) return shell.openExternal(u.href); }
 
 function keepAwake() {
@@ -52,6 +61,13 @@ servers.on('log', (id, lines) => send('log', id, lines));
 servers.on('stats', (id, p) => send('stats', id, p));
 servers.on('removed', (id) => send('removed', id));
 tunnel.on('change', (s) => send('tunnel', s));
+const addressOf = (s) => tunnel.addressFor(servers.readPort(s), isBedrock(s)) || null;
+const telling = new Set();
+const tell = (s, what, x) => { const p = discord.tell(s, what, x).catch((e) => servers.note(s, `Discord: ${e.message}`, 'warn')).finally(() => telling.delete(p)); telling.add(p); };
+servers.on('ready', (s) => tell(s, 'ready', { address: addressOf(s) }));
+servers.on('stopped', (s) => tell(s, s.status === 'crashed' ? 'crashed' : 'stopped'));
+servers.on('player', (s, who, here) => tell(s, here ? 'join' : 'leave', { who, count: s.players.size }));
+async function lookForUpdate() { newer = await updates.look(app.getVersion()).catch(() => null); if (newer) send('newer', { version: newer.version, notes: newer.notes }); }
 servers.on('started', (s) => {
   if (s.cfg.tunnel) tunnel.run().catch(() => {});
   if (s.cfg.upnp) upnp.map(servers.readPort(s), isBedrock(s)).then(() => send('network')).catch((e) => servers.note(s, `Port forwarding: ${e.message}`, 'warn'));
@@ -62,7 +78,7 @@ servers.on('stopped', (s) => {
 });
 
 const api = {
-  boot: () => ({ servers: servers.list(), machine: machine(), types: versions.TYPES, tunnel: tunnel.state, base: paths.base, gpu: !/software|disabled/.test(app.getGPUFeatureStatus().gpu_compositing || '') }),
+  boot: () => ({ servers: servers.list(), machine: machine(), types: versions.TYPES, tunnel: tunnel.state, base: paths.base, version: app.getVersion(), newer: newer && { version: newer.version, notes: newer.notes }, gpu: !/software|disabled/.test(app.getGPUFeatureStatus().gpu_compositing || '') }),
   machine,
   versions: (type) => versions.list(type), versionNote: (type, v) => versions.note(type, v),
   create: (o) => servers.create(o),
@@ -92,6 +108,7 @@ const api = {
   update: (id, c) => servers.update(id, c),
   remove: (id) => servers.remove(id, trash),
 
+  modNames: async (id) => { const before = mods.list(id).filter((x) => x.projectId).length; await mods.identify(id); return mods.list(id).filter((x) => x.projectId).length > before; },
   mods: (id) => mods.list(id), modSearch: (id, q, o) => mods.search(id, q, o), modInstall: (id, p) => mods.install(id, p),
   modToggle: (id, f, on) => mods.toggle(id, f, on), modRemove: (id, f) => mods.remove(id, f, trash),
   modUpdates: (id) => mods.updates(id), modAdd: (id, list) => mods.addLocal(id, list),
@@ -99,6 +116,33 @@ const api = {
     const r = await dialog.showOpenDialog(win, { title: 'Add .jar files', filters: [{ name: 'Mods and plugins', extensions: ['jar'] }], properties: ['openFile', 'multiSelections'] });
     return r.canceled ? [] : mods.addLocal(id, r.filePaths);
   },
+
+  packSearch: (q, o) => packsApi.search(q, o), packReleases: (id) => packsApi.releases(id), packCreate: (o) => packs.create(o),
+  friendInfo: async (id) => { const f = await packs.forFriends(id); return { mods: [...f.link, ...f.own].map((m) => m.name), own: f.own.map((m) => m.name), skip: f.skip, pack: servers.get(id).cfg.pack || null }; },
+  friendPack: async (id, plain) => {
+    const s = servers.get(id), safe = s.cfg.name.replace(/[<>:"/\\|?*]+/g, ' ').trim() || 'server';
+    const r = await dialog.showSaveDialog(win, { title: 'Save the friend pack', defaultPath: path.join(app.getPath('downloads'), plain ? `${safe} mods.zip` : `${safe}.mrpack`), filters: [plain ? { name: 'Zip file', extensions: ['zip'] } : { name: 'Modrinth pack', extensions: ['mrpack'] }] });
+    if (r.canceled) return null;
+    const p = await packs.friendPack(id, addressOf(s), plain); require('fs').writeFileSync(r.filePath, p.data); shell.showItemInFolder(r.filePath); return { mods: p.names.length, address: !!addressOf(s) };
+  },
+  exportServer: async (id) => {
+    const s = servers.get(id), r = await dialog.showSaveDialog(win, { title: 'Save this server as one file', defaultPath: path.join(app.getPath('downloads'), `${s.cfg.id} server.zip`), filters: [{ name: 'Server file', extensions: ['zip'] }] });
+    if (r.canceled) return false; await move.export(id, r.filePath); shell.showItemInFolder(r.filePath); return true;
+  },
+  importPick: async () => { const r = await dialog.showOpenDialog(win, { title: 'Pick a server file', filters: [{ name: 'Server file', extensions: ['zip'] }], properties: ['openFile'] }); return r.canceled ? null : { file: r.filePaths[0], ...(await move.inspect(r.filePaths[0])) }; },
+  importServer: (file, o) => move.import(file, o),
+  worldPick: async (id, folder) => { const r = await dialog.showOpenDialog(win, folder ? { title: 'Pick a world folder', properties: ['openDirectory'], defaultPath: path.join(app.getPath('appData'), '.minecraft', 'saves') } : { title: 'Pick a world file', filters: [{ name: 'World', extensions: ['zip', 'mcworld'] }], properties: ['openFile'] }); return r.canceled ? null : move.useWorld(id, r.filePaths[0]); },
+  newWorld: (id, seed) => move.newWorld(id, seed),
+  control: (id, action, a) => { for (const c of controls.commands(servers.get(id).cfg, action, a)) servers.command(id, c); },
+  lag: async (id) => { const p = controls.lagProbe(servers.get(id).cfg); return p ? servers.ask(id, p) : false; },
+  setAuto: (id, a) => servers.setExtra(id, { auto: tidy(a) }),
+  startup: () => ({ can: app.isPackaged, on: app.isPackaged && app.getLoginItemSettings({ args: ['--hidden'] }).openAtLogin }),
+  setStartup: (on) => { if (!app.isPackaged) throw new Error('This works in the installed app only.'); app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] }); },
+  setDiscord: async (id, url, players) => { const s = servers.get(id); if (url === null) return servers.setExtra(id, { discord: null }); const u = url ? discord.check(url) : s.cfg.discord?.url; if (!u) throw new Error('Paste the webhook link first.'); if (url) await discord.send(u, `👋 BlockDeck will post here about **${discord.plain(s.cfg.name)}**`); servers.setExtra(id, { discord: { url: u, players: !!players } }); },
+  icon: (id) => { const f = path.join(servers.get(id).dir, 'server-icon.png'); return require('fs').existsSync(f) ? `data:image/png;base64,${require('fs').readFileSync(f).toString('base64')}` : null; },
+  iconPick: async (id) => { const r = await dialog.showOpenDialog(win, { title: 'Pick a picture', filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] }], properties: ['openFile'] }); return r.canceled ? false : saveIcon(id, nativeImage.createFromPath(r.filePaths[0])); },
+  iconSet: (id, data) => saveIcon(id, nativeImage.createFromDataURL(String(data))),
+  updateNow: async () => { if (!newer) return; const f = await updates.fetchInstaller(newer, (p) => send('newerPct', p)); await stopAll(); const bad = await shell.openPath(f); if (bad) throw new Error(bad); quitting = true; app.quit(); },
 
   backups: (id) => backups.list(id), backupNow: (id) => backups.create(id), backupRestore: (id, f) => backups.restore(id, f),
   backupRemove: (id, f) => trash(backups.file(id, f)), backupFolder: (id) => shell.openPath(backups.dir(id)).then(() => {}),
@@ -148,6 +192,13 @@ const api = {
   link: (u) => openLink(u),
 };
 
+/** Minecraft wants exactly 64 by 64. Cut the middle square out of whatever was picked. */
+function saveIcon(id, img) {
+  const { width: w, height: h } = img.getSize(); if (!w || !h) throw new Error('That picture could not be opened. Try a .png or .jpg.');
+  const k = Math.min(w, h), out = img.crop({ x: Math.floor((w - k) / 2), y: Math.floor((h - k) / 2), width: k, height: k }).resize({ width: 64, height: 64, quality: 'best' });
+  require('fs').writeFileSync(path.join(servers.get(id).dir, 'server-icon.png'), out.toPNG()); return true;
+}
+
 ipcMain.handle('api', async (e, method, args) => {
   if (e.senderFrame?.url.split(/[?#]/)[0] !== pathToFileURL(PAGE).href) return { ok: false, error: 'Not allowed.' };
   if (!Object.hasOwn(api, method)) return { ok: false, error: 'Unknown request.' };
@@ -157,13 +208,13 @@ ipcMain.handle('api', async (e, method, args) => {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1240, height: 800, minWidth: 940, minHeight: 620, show: false, backgroundColor: '#0b0e18', icon: ICON, title: 'BlockDeck',
+    width: 1380, height: 860, minWidth: 940, minHeight: 620, show: false, backgroundColor: '#0b0e18', icon: ICON, title: 'BlockDeck',
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#f6f3ec', height: 40 },
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   win.removeMenu();
   win.loadFile(PAGE);
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (!HIDDEN) win.show(); });
   win.webContents.setWindowOpenHandler(({ url }) => { try { openLink(url); } catch { /* not a link */ } return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('close', (e) => {
@@ -178,12 +229,14 @@ function createWindow() {
 }
 async function shutdown() {
   if (quitting) return;
-  quitting = true; send('quitting');
-  const all = Promise.all(servers.anyBusy().map((s) => servers.stop(s.cfg.id)));
-  await Promise.race([all, new Promise((r) => setTimeout(r, 60e3))]);
+  quitting = true; await stopAll(); app.quit();
+}
+async function stopAll() {
+  send('quitting');
+  await Promise.race([Promise.all(servers.anyBusy().map((s) => servers.stop(s.cfg.id))), new Promise((r) => setTimeout(r, 60e3))]);
   await Promise.all(upnp.openPorts().map((p) => upnp.unmap(p)));
+  await Promise.race([Promise.allSettled([...telling]), new Promise((r) => setTimeout(r, 4000))]); // let "server is off" reach Discord
   tunnel.stop(); procstats.stop();
-  app.quit();
 }
 const show = () => { if (!win || win.isDestroyed()) createWindow(); else { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } };
 
@@ -192,6 +245,7 @@ app.on('window-all-closed', () => { tunnel.stop(); procstats.stop(); app.quit();
 app.whenReady().then(() => {
   app.setAppUserModelId('app.blockdeck.desktop');
   createWindow();
+  automation.start(); automation.withApp(); lookForUpdate(); setInterval(lookForUpdate, 12 * 3600e3);
   servers.checkUpdates(); setInterval(() => servers.checkUpdates(), 6 * 3600e3);
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
   tray.setToolTip('BlockDeck');

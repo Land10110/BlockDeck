@@ -104,6 +104,14 @@ class Mods {
     }
     return ok;
   }
+  /** Give files that did not come from the Mods tab their proper names and pictures. */
+  async identify(id) {
+    const { s, kind } = this.ctx(id), ix = this.index(s), all = Object.entries(this.hashes(id)).filter(([, m]) => !ix[m.file.replace(/\.disabled$/i, '')]); if (!all.length) return;
+    const known = await getJson(`${API}/version_files`, { method: 'POST', body: { hashes: all.map(([h]) => h), algorithm: 'sha512' } }), ids = [...new Set(Object.values(known).map((v) => v.project_id))], info = {};
+    for (let i = 0; i < ids.length; i += 100) for (const p of await getJson(`${API}/projects?ids=${J(JSON.stringify(ids.slice(i, i + 100)))}`)) info[p.id] = p;
+    for (const [h, m] of all) { const v = known[h], p = v && info[v.project_id]; if (p) ix[m.file.replace(/\.disabled$/i, '')] = { projectId: p.id, versionId: v.id, version: v.version_number, title: p.title, icon: p.icon_url || null, clientToo: kind === 'mod' && p.client_side === 'required' }; }
+    this.saveIndex(s, ix);
+  }
   hashes(id) {
     const { dir } = this.ctx(id), out = {};
     for (const m of this.list(id)) out[crypto.createHash('sha512').update(fs.readFileSync(path.join(dir, m.file))).digest('hex')] = m;

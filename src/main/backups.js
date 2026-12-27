@@ -17,43 +17,27 @@ class Backups {
     const d = this.dir(id);
     return fs.readdirSync(d).filter((f) => NAME.test(f)).map((file) => { const st = fs.statSync(path.join(d, file)); return { file, size: st.size, at: st.mtimeMs, auto: file.includes('_auto'), safety: file.includes('_before-') }; }).sort((a, b) => b.at - a.at);
   }
-  async create(id, tag = '') {
-    if (this.busy.has(id)) throw new UserError('A backup is already being made.');
-    const s = this.servers.get(id);
-    this.busy.add(id);
-    const d = new Date(), z = (n) => String(n).padStart(2, '0');
-    const file = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}${tag ? `_${tag}` : ''}.zip`;
-    const out = path.join(this.dir(id), file), part = path.join(paths.tmp, `backup-${id}-${Date.now()}.zip`);
-    const live = s.status === 'running';
-    if (isBedrock(s)) {
-      const stage = `${part}.d`;
-      try {
-        if (live) await bedrock.snapshot(s, stage);
-        else if (s.proc) throw new UserError('Wait until the server has finished starting or stopping.');
-        const items = bedrock.backupItems(s, live ? stage : s.dir);
-        await tar(['-a', '-cf', part, ...items.flatMap(([d, i]) => ['-C', d, i])]);
-        fs.renameSync(part, out);
-      } finally { fs.rmSync(part, { force: true }); fs.rmSync(stage, { recursive: true, force: true }); this.busy.delete(id); }
-      this.last.set(id, Date.now());
-      this.servers.note(s, `Backup saved: ${file}`);
-      return file;
-    }
+  /** Write a server's own files to a zip, safely even while people are playing. `extra` is [folder, item] pairs. */
+  async pack(s, dest, extra = []) {
+    const id = s.cfg.id; if (this.busy.has(id)) throw new UserError('A backup is already being made.');
+    this.busy.add(id); const part = path.join(paths.tmp, `pack-${id}-${Date.now()}.zip`), stage = `${part}.d`, live = s.status === 'running', skip = extra.length ? new Set(['eula.txt']) : new Set();
     try {
-      const items = fs.readdirSync(s.dir).filter((f) => !SKIP.has(f) && !f.endsWith('.jar'));
-      if (!items.length) throw new UserError('There is nothing to back up yet.');
-      if (live) {
-        const saved = new Promise((r) => { const t = setTimeout(r, 30e3); s.onSaved = () => { clearTimeout(t); s.onSaved = null; r(); }; });
-        this.servers.command(id, 'save-off'); this.servers.command(id, 'save-all flush');
-        await saved;
+      let items;
+      if (isBedrock(s)) { if (live) await bedrock.snapshot(s, stage); else if (s.proc) throw new UserError('Wait until the server has finished starting or stopping.'); items = bedrock.backupItems(s, live ? stage : s.dir); }
+      else {
+        items = fs.readdirSync(s.dir).filter((f) => !SKIP.has(f) && !skip.has(f) && !/\.jar$|^\.(pack|import|world|restore|old)-/.test(f)).map((f) => [s.dir, `./${f}`]);
+        if (!items.length) throw new UserError('There is nothing to back up yet.');
+        if (live) { const saved = new Promise((r) => { const t = setTimeout(r, 30e3); s.onSaved = () => { clearTimeout(t); s.onSaved = null; r(); }; }); this.servers.command(id, 'save-off'); this.servers.command(id, 'save-all flush'); await saved; }
       }
-      // session.lock is held open by the running server and is worthless in a backup.
-      await tar(['-a', '-cf', part, '--exclude', 'session.lock', '-C', s.dir, ...items.map((i) => `./${i}`)]);
-      fs.renameSync(part, out);
-    } finally {
-      fs.rmSync(part, { force: true });
-      if (live && s.proc) this.servers.command(id, 'save-on');
-      this.busy.delete(id);
-    }
+      // session.lock is held open by the running server and is worthless in a copy.
+      await tar(['-a', '-cf', part, '--exclude', 'session.lock', ...[...items, ...extra].flatMap(([d, i]) => ['-C', d, i])]);
+      fs.rmSync(dest, { force: true }); try { fs.renameSync(part, dest); } catch { fs.copyFileSync(part, dest); }
+    } finally { fs.rmSync(part, { force: true }); fs.rmSync(stage, { recursive: true, force: true }); if (live && s.proc && !isBedrock(s)) this.servers.command(id, 'save-on'); this.busy.delete(id); }
+  }
+  async create(id, tag = '') {
+    const s = this.servers.get(id), d = new Date(), z = (n) => String(n).padStart(2, '0');
+    const file = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}${tag ? `_${tag}` : ''}.zip`;
+    await this.pack(s, path.join(this.dir(id), file));
     this.last.set(id, Date.now());
     this.servers.note(s, `Backup saved: ${file}`);
     return file;

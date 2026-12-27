@@ -1,7 +1,7 @@
 {
   "name": "blockdeck",
   "productName": "BlockDeck",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Create, run and share Minecraft Java and Bedrock servers from your own Windows PC",
   "author": "BlockDeck",
   "license": "UNLICENSED",
@@ -9,7 +9,7 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/unit.test.js test/engine.test.js test/more.test.js",
     "icon": "node build/make-icon.js",
     "dist": "npm run icon && electron-builder --win nsis --x64",
     "icons": "node build/make-icons.js"
