@@ -27,11 +27,13 @@ const discord = require('./discord');
 const updates = require('./updates');
 const { PlayerSaves } = require('./playersaves');
 const { Texture, PORT: PACK_PORT } = require('./texture');
+const { TextureList } = require('./texturelist');
 
 const servers = new Servers();
 servers.load();
 const mods = new Mods(servers), backups = new Backups(servers), tunnel = new Tunnel(servers), crossplay = new Crossplay(servers, mods);
-const packs = new packsApi.Packs(servers, mods), move = new Move(servers, backups), automation = new Automation(servers), saves = new PlayerSaves(servers, backups), texture = new Texture(servers);
+const texture = new Texture(servers), textures = new TextureList(servers, texture);
+const packs = new packsApi.Packs(servers, mods, textures), move = new Move(servers, backups), automation = new Automation(servers), saves = new PlayerSaves(servers, backups);
 servers.taken = [PACK_PORT]; servers.javaExtra = (s) => saves.prepare(s); backups.onPack = (s, on) => saves.pause(s, on); saves.start();
 let lan = null; const lanSoon = () => upnp.lanIp().then((ip) => { lan = ip; });
 // Friends anywhere get your own pack through playit.gg. Without it, only people on the same Wi-Fi can.
@@ -46,7 +48,7 @@ servers.envFor = async (s) => {
   if (c && tunnel.secret()) { const token = await tunnel.geyserToken(c.port).catch(() => c.token); if (token !== c.token) servers.setExtra(s.cfg.id, { crossplay: { ...c, token } }); }
   return crossplay.env(s);
 };
-const changeVersion = require('./upgrade')({ servers, mods, backups, crossplay });
+const changeVersion = require('./upgrade')({ servers, mods, backups, crossplay, textures });
 
 let newer = null; const HIDDEN = process.argv.includes('--hidden');
 let win = null, tray = null, quitting = false, awake = null, publicIp = null;
@@ -127,17 +129,19 @@ const api = {
 
   playerSaves: (id) => saves.list(id), playerHistory: (id, u) => saves.history(id, u), playerRestore: (id, u, at) => saves.restore(id, u, at), playerSavesOn: (id, on) => servers.setExtra(id, { playerSaves: !!on }),
   texture: async (id) => { if (texture.needed()) { await lanSoon(); await texture.listen(); } return { ...texture.state(id), playit: !!tunnel.secret(), home: !!texture.port && !tunnel.addressFor(texture.port) }; },
-  textureSearch: (id, q) => texture.search(id, q), texturePick: (id, p) => texture.pick(id, p), textureRequire: (id, on) => texture.require(id, on), textureClear: (id) => texture.clear(id),
-  textureLink: (id, u) => texture.fromLink(id, u),
-  textureOwn: async (id) => { const s = servers.get(id), r = await dialog.showOpenDialog(win, { title: 'Pick a texture pack', filters: [{ name: 'Texture pack', extensions: isBedrock(s) ? ['mcpack', 'zip'] : ['zip'] }], properties: ['openFile'] }); if (r.canceled) return null; const t = await texture.own(id, r.filePaths[0]); if (!isBedrock(s)) { await lanSoon(); await texture.listen(); texture.apply(s); } return t; },
+  texList: (id) => textures.list(id), texSearch: (id, q, o) => textures.search(id, q, o), texAdd: (id, p) => textures.add(id, p), texDrop: (id, f) => textures.addFiles(id, f), texLink: (id, u) => textures.addLink(id, u), texToggle: (id, f, on) => textures.toggle(id, f, on), texUp: (id, f) => textures.up(id, f), texRemove: (id, f) => textures.remove(id, f, trash), texUpdates: (id) => textures.updates(id),
+  texOffer: async (id, f) => { if (!f) return texture.clear(id); textures.offer(id, f); await lanSoon(); await texture.listen(); return texture.apply(servers.get(id)); },
+  texPick: async (id) => { const r = await dialog.showOpenDialog(win, { title: 'Add texture packs', filters: [{ name: 'Texture packs', extensions: ['zip'] }], properties: ['openFile', 'multiSelections'] }); return r.canceled ? [] : textures.addFiles(id, r.filePaths); },
+  textureRequire: (id, on) => texture.require(id, on), textureClear: (id) => texture.clear(id),
+  textureOwn: async (id) => { const r = await dialog.showOpenDialog(win, { title: 'Pick a texture pack', filters: [{ name: 'Bedrock texture pack', extensions: ['mcpack', 'zip'] }], properties: ['openFile'] }); return r.canceled ? null : texture.own(id, r.filePaths[0]); },
   textureShare: async (id) => { const p = await texture.listen(); await tunnel.openPort(p, 'blockdeck texture packs', 'BlockDeck texture packs'); for (const s of servers.map.values()) if (s.cfg.texture?.kind === 'own') texture.apply(s); return true; },
   packSearch: (q, o) => packsApi.search(q, o), packReleases: (id) => packsApi.releases(id), packCreate: (o) => packs.create(o),
-  friendInfo: async (id) => { const f = await packs.forFriends(id); return { mods: [...f.link, ...f.own].map((m) => m.name), own: f.own.map((m) => m.name), skip: f.skip, pack: servers.get(id).cfg.pack || null }; },
+  friendInfo: async (id) => { const f = await packs.forFriends(id); return { mods: [...f.link, ...f.own].map((m) => m.name), own: f.own.map((m) => m.name), skip: f.skip, textures: textures.forFriends(id).titles, pack: servers.get(id).cfg.pack || null }; },
   friendPack: async (id, plain) => {
     const s = servers.get(id), safe = s.cfg.name.replace(/[<>:"/\\|?*]+/g, ' ').trim() || 'server';
-    const r = await dialog.showSaveDialog(win, { title: 'Save the friend pack', defaultPath: path.join(app.getPath('downloads'), plain ? `${safe} mods.zip` : `${safe}.mrpack`), filters: [plain ? { name: 'Zip file', extensions: ['zip'] } : { name: 'Modrinth pack', extensions: ['mrpack'] }] });
+    const r = await dialog.showSaveDialog(win, { title: 'Save the friend pack', defaultPath: path.join(app.getPath('downloads'), plain ? `${safe} for friends.zip` : `${safe}.mrpack`), filters: [plain ? { name: 'Zip file', extensions: ['zip'] } : { name: 'Modrinth pack', extensions: ['mrpack'] }] });
     if (r.canceled) return null;
-    const p = await packs.friendPack(id, addressOf(s), plain); require('fs').writeFileSync(r.filePath, p.data); shell.showItemInFolder(r.filePath); return { mods: p.names.length, address: !!addressOf(s) };
+    const p = await packs.friendPack(id, addressOf(s), plain); require('fs').writeFileSync(r.filePath, p.data); shell.showItemInFolder(r.filePath); return { mods: p.names.length, textures: p.textures.length, address: !!addressOf(s) };
   },
   exportServer: async (id) => {
     const s = servers.get(id), r = await dialog.showSaveDialog(win, { title: 'Save this server as one file', defaultPath: path.join(app.getPath('downloads'), `${s.cfg.id} server.zip`), filters: [{ name: 'Server file', extensions: ['zip'] }] });

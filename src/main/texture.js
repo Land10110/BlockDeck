@@ -1,61 +1,42 @@
 'use strict';
-// A texture pack every friend gets while joining. Java servers hand out a link: packs from Modrinth are downloaded from
-// there, your own file comes from this PC through playit.gg. Bedrock servers send the pack themselves.
+// A texture pack the server offers while someone joins. Java servers hand out a link: packs from Modrinth are downloaded
+// from there, an own file comes from this PC through playit.gg. Bedrock servers send the pack themselves.
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const paths = require('./paths');
-const { getJson, download } = require('./net');
 const { tar } = require('./java');
 const { zip } = require('./zip');
 const { atLeast } = require('./versions');
 const { UserError, isBedrock } = require('./servers');
 const { find } = require('./move');
 
-const API = 'https://api.modrinth.com/v2', J = encodeURIComponent, MAX = 250 * 1024 * 1024, PORT = 25590; // the game refuses packs over 250 MB
+const MAX = 250 * 1024 * 1024, PORT = 25590; // the game refuses packs over 250 MB
 const sha1 = (b) => crypto.createHash('sha1').update(b).digest('hex');
 const filesIn = (dir, base = '') => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesIn(path.join(dir, e.name), `${base}${e.name}/`) : e.isFile() ? [[`${base}${e.name}`, fs.readFileSync(path.join(dir, e.name))]] : []));
+
+/** Read a Java texture pack. People often zip the folder instead of what is in it; that is put right here. */
+async function tidyPack(src, notZip = 'That file could not be opened. Pick a .zip file.') {
+  if (fs.statSync(src).size > MAX) throw new UserError('That pack is over 250 MB, which Minecraft refuses.'); const tmp = path.join(paths.tmp, `tex-${Date.now()}`); fs.mkdirSync(tmp);
+  try {
+    await tar(['-xf', src, '-C', tmp]).catch(() => { throw new UserError(notZip); });
+    const root = find(tmp, 'pack.mcmeta', 3); if (!root) throw new UserError(find(tmp, 'manifest.json', 3) ? 'That is a Bedrock pack, and this is a Java server.' : 'That is not a Java texture pack: it has no pack.mcmeta file.');
+    return root === tmp ? fs.readFileSync(src) : zip(filesIn(root));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
 
 class Texture {
   constructor(servers) { this.servers = servers; this.store = path.join(paths.base, 'texture-packs'); this.port = null; }
   file(hash) { return path.join(this.store, `${hash}.zip`); }
 
-  async search(id, query) {
-    const s = this.servers.get(id), facets = [['project_type:resourcepack'], [`versions:${s.cfg.version}`]];
-    const r = await getJson(`${API}/search?limit=12&index=${query ? 'relevance' : 'downloads'}&query=${J(String(query || '').slice(0, 100))}&facets=${J(JSON.stringify(facets))}`);
-    return r.hits.map((h) => ({ id: h.project_id, slug: h.slug, title: h.title, description: h.description, downloads: h.downloads, icon: h.icon_url || null }));
-  }
-  async pick(id, projectId) {
-    const s = this.servers.get(id), list = await getJson(`${API}/project/${J(projectId)}/version?game_versions=${J(JSON.stringify([s.cfg.version]))}`), p = await getJson(`${API}/project/${J(projectId)}`);
-    const v = list.find((x) => x.version_type === 'release') || list[0], f = v && (v.files.find((x) => x.primary) || v.files[0]); if (!f) throw new UserError(`${p.title} has no version for ${s.cfg.version}.`);
-    if (new URL(f.url).hostname !== 'cdn.modrinth.com') throw new UserError('That pack is not hosted on Modrinth.'); if (f.size > MAX) throw new UserError('That pack is over 250 MB, which Minecraft refuses.');
-    return this.use(s, { kind: 'modrinth', title: p.title, version: v.version_number, icon: p.icon_url || null, url: f.url, sha1: f.hashes.sha1, size: f.size });
-  }
   use(s, t) { this.servers.setExtra(s.cfg.id, { texture: { required: s.cfg.texture?.required ?? false, ...t } }); return this.apply(s); }
 
-  /** A pack that already sits somewhere on the internet. It is fetched once to check it and to know its checksum. */
-  async fromLink(id, link) {
-    const s = this.servers.get(id); let u; try { u = new URL(String(link).trim()); } catch { throw new UserError('Paste the full link to the .zip file.'); }
-    if (u.protocol !== 'https:') throw new UserError('The link has to start with https://'); if (/(^|\.)dropbox\.com$/.test(u.hostname)) u.searchParams.set('dl', '1');
-    const f = path.join(paths.tmp, `link-${Date.now()}.zip`);
-    try {
-      await download(u.href, f, { max: MAX }); const list = await tar(['-tf', f]).catch(() => { throw new UserError('That link does not lead to a .zip file. It has to be the direct download, not a web page.'); });
-      if (!list.split(/\r?\n/).some((x) => /^(\.\/)?pack\.mcmeta$/.test(x))) throw new UserError('That is not a texture pack Minecraft can load: pack.mcmeta has to be at the top of the .zip.');
-      const buf = fs.readFileSync(f); return this.use(s, { kind: 'link', title: decodeURIComponent(path.basename(u.pathname)).replace(/\.zip$/i, '').slice(0, 60) || 'Texture pack', version: null, icon: null, url: u.href, sha1: sha1(buf), size: buf.length });
-    } finally { fs.rmSync(f, { force: true }); }
-  }
-
-  /** Your own pack. People often zip the folder instead of what is in it; that is put right here. */
+  /** Keep a copy to hand out under its checksum. */
+  keep(hash, from) { fs.mkdirSync(this.store, { recursive: true }); if (!fs.existsSync(this.file(hash))) fs.copyFileSync(from, this.file(hash)); }
   async own(id, src) {
-    const s = this.servers.get(id), tmp = path.join(paths.tmp, `tex-${Date.now()}`); if (fs.statSync(src).size > MAX) throw new UserError('That pack is over 250 MB, which Minecraft refuses.'); fs.mkdirSync(tmp);
-    try {
-      await tar(['-xf', src, '-C', tmp]).catch(() => { throw new UserError('That file could not be opened. Pick a .zip or .mcpack file.'); });
-      if (isBedrock(s)) return this.bedrock(s, tmp, src);
-      const root = find(tmp, 'pack.mcmeta', 3); if (!root) throw new UserError(find(tmp, 'manifest.json', 3) ? 'That is a Bedrock pack, and this is a Java server.' : 'That is not a Java texture pack: it has no pack.mcmeta file.');
-      const buf = root === tmp ? fs.readFileSync(src) : zip(filesIn(root)), hash = sha1(buf); fs.mkdirSync(this.store, { recursive: true }); fs.writeFileSync(this.file(hash), buf);
-      return this.use(s, { kind: 'own', title: path.basename(src).replace(/\.(zip|mcpack)$/i, '').slice(0, 60), version: null, icon: null, url: null, sha1: hash, size: buf.length });
-    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+    const s = this.servers.get(id), tmp = path.join(paths.tmp, `tex-${Date.now()}`); if (fs.statSync(src).size > MAX) throw new UserError('That pack is over 250 MB, which is too big.'); fs.mkdirSync(tmp);
+    try { await tar(['-xf', src, '-C', tmp]).catch(() => { throw new UserError('That file could not be opened. Pick a .mcpack or .zip file.'); }); return this.bedrock(s, tmp, src); } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
   /** Bedrock: the pack goes in the server's folder and is switched on for the world. */
   bedrock(s, tmp, src) {
@@ -100,4 +81,4 @@ class Texture {
   }
   close() { this.http?.close(); this.http = null; }
 }
-module.exports = { Texture, sha1, PORT };
+module.exports = { Texture, tidyPack, sha1, PORT, MAX };
