@@ -62,7 +62,7 @@ servers.on('stopped', (s) => {
 });
 
 const api = {
-  boot: () => ({ servers: servers.list(), machine: machine(), types: versions.TYPES, tunnel: tunnel.state, base: paths.base }),
+  boot: () => ({ servers: servers.list(), machine: machine(), types: versions.TYPES, tunnel: tunnel.state, base: paths.base, gpu: !/software|disabled/.test(app.getGPUFeatureStatus().gpu_compositing || '') }),
   machine,
   versions: (type) => versions.list(type), versionNote: (type, v) => versions.note(type, v),
   create: (o) => servers.create(o),
@@ -157,8 +157,8 @@ ipcMain.handle('api', async (e, method, args) => {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1240, height: 800, minWidth: 940, minHeight: 620, show: false, backgroundColor: '#1b1d22', icon: ICON, title: 'BlockDeck',
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#1b1d22', symbolColor: '#c9c6bf', height: 40 },
+    width: 1240, height: 800, minWidth: 940, minHeight: 620, show: false, backgroundColor: '#0b0e18', icon: ICON, title: 'BlockDeck',
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#f6f3ec', height: 40 },
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   win.removeMenu();

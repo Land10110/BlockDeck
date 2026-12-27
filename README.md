@@ -34,6 +34,9 @@ Servers, backups and Java are kept in `%USERPROFILE%\BlockDeck`.
 
 - `src/main`: engine. `servers.js` runs servers, `versions.js` downloads them, `mods.js` is Modrinth, `tunnel.js` is playit.gg, `upnp.js` is router port forwarding, `backups.js` is zips, `bedrock.js` is Mojang's Bedrock server, `crossplay.js` is Geyser, `upgrade.js` moves a server to another version.
 - `src/ui`: the window. It has no direct access to files or programs; it asks `main.js` through `preload.js`.
+- `src/ui/scene.js` draws the block world behind the glass, `glass.js` the lenses and motion. **Glass and motion** in the app switches both off; that is the default on PCs without a graphics chip.
 - `test/real-install.js`, `test/real-services.js`, `test/real-bedrock.js`, `test/real-crossplay.js`: manual checks against the live download sites.
+
+Font: Rubik (SIL Open Font License). Icons: Phosphor (MIT). Their licenses are in `src/ui/licenses`.
 
 Not affiliated with Mojang or Microsoft.
