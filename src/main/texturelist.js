@@ -66,6 +66,8 @@ class TextureList {
   toggle(id, file, on) { this.entry(id, file); this.write(id, this.read(id).map((e) => (e.file === file ? { ...e, on: !!on } : e))); if (!on) this.unoffer(id, file); }
   up(id, file) { this.entry(id, file); const l = this.read(id), i = l.findIndex((e) => e.file === file); if (i > 0) [l[i - 1], l[i]] = [l[i], l[i - 1]]; this.write(id, l); }
   async remove(id, file, trash) { const { dir } = this.ctx(id); this.entry(id, file); this.unoffer(id, file); await trash(path.join(dir, file)); this.write(id, this.read(id)); }
+  /** Where a pack with this checksum is, if it is in the list. */
+  fileOf(id, hash) { const { dir } = this.ctx(id), e = this.read(id).find((x) => x.sha1 === hash); return e ? path.join(dir, e.file) : null; }
   unoffer(id, file) { const { s } = this.ctx(id); if (s.cfg.texture?.sha1 === this.entry(id, file).sha1) this.texture.clear(id); }
   /** Let the server offer this pack to people who join without the friend pack. Minecraft allows one. */
   offer(id, file) {

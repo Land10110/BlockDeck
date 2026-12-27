@@ -137,15 +137,6 @@ class Tunnel extends EventEmitter {
     const t = tunnels.find((x) => x.tunnel_type === 'nethernet' && Number(x.origin?.details?.config_data?.fields?.find((f) => f.name === 'local_port')?.value) === port);
     return t?.nethernet_token || null;
   }
-  /** A plain public address for one port of this PC, used to hand out texture packs. */
-  async openPort(port, name, what) {
-    if (!this.secret()) throw new UserError('Connect playit.gg on the Worldwide tab first. Then friends anywhere can download your pack.');
-    if (!this.proc) await this.run(); await this.refresh();
-    if (!this.match(port, false) && !this.state.waitingNames.includes(name)) await this.call('/v1/tunnels/create', { name, protocol: { type: 'raw-ports', details: { port_type: 'tcp', port_count: 1, software_description: what } }, origin: { type: 'agent', data: { agent_id: null, config: { fields: [{ name: 'local_ip', value: '127.0.0.1' }, { name: 'local_port', value: String(port) }] } } }, endpoint: { type: 'region', details: { region: 'global', port: null } }, enabled: true }).catch((e) => { throw new UserError(WHY[e.reason] || `playit.gg would not create an address for the pack (${typeof e.reason === 'string' ? e.reason : e.message}).`); });
-    for (let n = 0; n < 20 && !this.match(port, false) && !this.state.approve; n++) { await sleep(1500); await this.refresh(); }
-    if (!this.match(port, false)) throw new UserError(this.state.approve ? 'playit.gg wants you to approve this address. Open playit.gg, approve it, then try again.' : 'playit.gg is still preparing the address. Try again in a minute.');
-    return this.addressFor(port);
-  }
   /** Give one server a public address. `cross` is the Bedrock door of a Java server. */
   async open(id, cross = false) {
     const s = this.servers.get(id), port = cross ? s.cfg.crossplay?.port : this.servers.readPort(s);
