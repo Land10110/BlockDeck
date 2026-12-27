@@ -92,6 +92,12 @@ async function note(type, version) {
   return builds.some((b) => b.channel === 'STABLE' || b.channel === 'RECOMMENDED') ? null : `Paper still marks its ${version} builds as ${(builds[0]?.channel || 'early').toLowerCase()}. It works, but back up your world.`;
 }
 
+/** The newest version this software calls finished, so nobody is nudged onto a beta. */
+async function newestSteady(type) {
+  for (const v of (await list(type)).slice(0, 5)) if (!v.early && !(await note(type, v.id))) return v.id;
+  return null;
+}
+
 async function mojangVersion(version) {
   const entry = (await mojangManifest()).versions.find((v) => v.id === version);
   if (!entry) throw new Error(`Minecraft ${version} was not found.`);
@@ -224,4 +230,4 @@ async function log4jFix(version, dir) {
   return [`-Dlog4j.configurationFile=${file}`, '-Dlog4j2.formatMsgNoLookups=true'];
 }
 
-module.exports = { TYPES, list, note, javaFor, install, log4jFix, compare, atLeast, neoforgeTarget };
+module.exports = { TYPES, list, note, newestSteady, javaFor, install, log4jFix, compare, atLeast, neoforgeTarget };

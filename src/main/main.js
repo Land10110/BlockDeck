@@ -18,10 +18,19 @@ const bedrock = require('./bedrock');
 const { Mods } = require('./mods');
 const { Backups } = require('./backups');
 const { Tunnel } = require('./tunnel');
+const { Crossplay } = require('./crossplay');
 
 const servers = new Servers();
 servers.load();
-const mods = new Mods(servers), backups = new Backups(servers), tunnel = new Tunnel(servers);
+const mods = new Mods(servers), backups = new Backups(servers), tunnel = new Tunnel(servers), crossplay = new Crossplay(servers, mods);
+servers.envFor = async (s) => {
+  await crossplay.freshen(s);
+  const c = s.cfg.crossplay;
+  // The token can change on playit.gg, so ask again; if playit.gg is unreachable the last one still works.
+  if (c && tunnel.secret()) { const token = await tunnel.geyserToken(c.port).catch(() => c.token); if (token !== c.token) servers.setExtra(s.cfg.id, { crossplay: { ...c, token } }); }
+  return crossplay.env(s);
+};
+const changeVersion = require('./upgrade')({ servers, mods, backups, crossplay });
 
 let win = null, tray = null, quitting = false, awake = null, publicIp = null;
 const ICON = path.join(__dirname, '..', '..', 'build', 'icon.png');
@@ -70,7 +79,9 @@ const api = {
   people: (id) => bedrock.people(servers.get(id)),
   invite: (id, name, on) => { const s = servers.get(id); bedrock.invite(s, String(name).trim().slice(0, 40), on); if (s.proc) servers.command(id, 'allowlist reload'); },
   setAdmin: (id, xuid, on) => { const s = servers.get(id); bedrock.setAdmin(s, String(xuid), on); if (s.proc) servers.command(id, 'permission reload'); },
-  changeVersion: async (id, change) => { await backups.create(id, 'before-version-change').catch(() => {}); return servers.install(id, change); },
+  changeVersion, hideUpdate: (id) => servers.hideUpdate(id),
+  versionPlan: async (id, change) => { const p = await mods.plan(id, change.type, change.version, servers.get(id).cfg.crossplay?.files); return { ready: p.ready.map((m) => m.name), missing: p.missing.map((m) => m.name), unknown: p.unknown.map((m) => m.name) }; },
+  crossplay: (id) => crossplay.state(id), crossplayOn: (id) => crossplay.enable(id), crossplayOff: (id) => crossplay.disable(id, trash), crossplayOpen: (id) => tunnel.open(id, true),
   start: (id) => servers.start(id), stop: (id) => servers.stop(id), restart: (id) => servers.restart(id), kill: (id) => servers.kill(id),
   killLeftover: (id) => servers.killLeftover(id),
   command: (id, c) => servers.command(id, c),
@@ -99,7 +110,7 @@ const api = {
   network: async (id) => {
     const s = servers.get(id), port = servers.readPort(s);
     if (s.cfg.upnp && !publicIp) publicIp = (await getJson('https://api.ipify.org?format=json').catch(() => null))?.ip || null;
-    return { port, lan: await upnp.lanIp(), upnpOpen: upnp.openPorts().includes(port), upnpWanted: !!s.cfg.upnp, publicIp, tunnelAddress: tunnel.addressFor(port, isBedrock(s)), tunnel: tunnel.state };
+    return { port, lan: await upnp.lanIp(), upnpOpen: upnp.openPorts().includes(port), upnpWanted: !!s.cfg.upnp, publicIp, tunnelAddress: tunnel.addressFor(port, isBedrock(s)), crossAddress: s.cfg.crossplay ? tunnel.addressFor(s.cfg.crossplay.port, true) : null, tunnel: tunnel.state };
   },
   tunnelConnect: () => tunnel.connect((u) => shell.openExternal(u)),
   tunnelCancel: () => tunnel.cancel(), tunnelOpen: (id) => tunnel.open(id), tunnelUnlink: () => tunnel.unlink(),

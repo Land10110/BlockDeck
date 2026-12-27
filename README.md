@@ -15,6 +15,14 @@ Start a server, open **Play worldwide**, press **Connect playit.gg** and approve
 
 Bedrock friends enter the address and port 19132 under Play, Servers, Add Server. That works on phones, tablets and Minecraft for Windows. Xbox, PlayStation and Switch cannot type in a server address.
 
+## Java and Bedrock friends together
+
+On a Paper, Purpur, Fabric or NeoForge server, open **Play worldwide** and press **Turn on crossplay**. This adds [Geyser](https://geysermc.org) and Floodgate. Paper and Purpur work from 1.20.5; Fabric and NeoForge only on the newest Minecraft. Bedrock friends cannot see blocks or items that a mod adds.
+
+## New Minecraft versions
+
+Version lists and mods are read live, so a new Minecraft version shows up without updating BlockDeck. When one is ready for your server, a notice lists which of your mods can come along.
+
 ## Build it yourself
 
     npm install && npx install-electron
@@ -24,8 +32,8 @@ Bedrock friends enter the address and port 19132 under Play, Servers, Add Server
 
 Servers, backups and Java are kept in `%USERPROFILE%\BlockDeck`.
 
-- `src/main`: engine. `servers.js` runs servers, `versions.js` downloads them, `mods.js` is Modrinth, `tunnel.js` is playit.gg, `upnp.js` is router port forwarding, `backups.js` is zips, `bedrock.js` is Mojang's Bedrock server.
+- `src/main`: engine. `servers.js` runs servers, `versions.js` downloads them, `mods.js` is Modrinth, `tunnel.js` is playit.gg, `upnp.js` is router port forwarding, `backups.js` is zips, `bedrock.js` is Mojang's Bedrock server, `crossplay.js` is Geyser, `upgrade.js` moves a server to another version.
 - `src/ui`: the window. It has no direct access to files or programs; it asks `main.js` through `preload.js`.
-- `test/real-install.js`, `test/real-services.js`, `test/real-bedrock.js`: manual checks against the live download sites.
+- `test/real-install.js`, `test/real-services.js`, `test/real-bedrock.js`, `test/real-crossplay.js`: manual checks against the live download sites.
 
 Not affiliated with Mojang or Microsoft.

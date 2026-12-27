@@ -54,7 +54,7 @@ const HINTS = [
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 
 class Servers extends EventEmitter {
-  constructor() { super(); this.map = new Map(); this.timer = null; }
+  constructor() { super(); this.map = new Map(); this.timer = null; this.envFor = async () => ({}); }
 
   load() {
     for (const id of fs.readdirSync(paths.servers)) {
@@ -77,7 +77,7 @@ class Servers extends EventEmitter {
     fs.renameSync(tmp, path.join(s.dir, CONFIG));
   }
   view(s) {
-    return { ...s.cfg, typeName: versions.TYPES[s.cfg.type].name, addons: versions.TYPES[s.cfg.type].addons, bedrock: isBedrock(s), update: s.update || null, known: undefined, dir: s.dir, status: s.status, hint: s.hint, progress: s.progress, startedAt: s.startedAt || null, players: [...s.players].map(([name, since]) => ({ name, since })), eula: this.eula(s) };
+    return { ...s.cfg, typeName: versions.TYPES[s.cfg.type].name, addons: versions.TYPES[s.cfg.type].addons, bedrock: isBedrock(s), update: s.update && s.update !== s.cfg.skipUpdate ? s.update : null, known: undefined, crossplay: s.cfg.crossplay && !s.cfg.crossplay.paused ? { port: s.cfg.crossplay.port, ready: !!s.crossReady } : null, dir: s.dir, status: s.status, hint: s.hint, progress: s.progress, startedAt: s.startedAt || null, players: [...s.players].map(([name, since]) => ({ name, since })), eula: this.eula(s) };
   }
   list() { return [...this.map.values()].map((s) => this.view(s)).sort((a, b) => a.createdAt - b.createdAt); }
   changed(s) { this.emit('server', this.view(s)); }
@@ -110,13 +110,14 @@ class Servers extends EventEmitter {
     let p;
     if ((p = re.join.exec(line))) { s.players.set(p[1], Date.now()); if (p[2] && s.cfg.known?.[p[2]] !== p[1]) { s.cfg.known = { ...s.cfg.known, [p[2]]: p[1] }; this.save(s); } this.changed(s); }
     else if ((p = re.leave.exec(line))) { s.players.delete(p[1]); this.changed(s); }
+    if (s.cfg.crossplay && !s.crossReady && /^[^<]*\]: [^<]*Registered with the external signaling service/.test(line)) { s.crossReady = true; this.changed(s); }
     if (re.saved.test(line)) s.onSaved?.();
     if (!line.includes('<')) for (const [re, hint] of HINTS) if (re.test(line)) { s.hint = hint; this.changed(s); break; }
   }
 
   // ---- create / install ----
   async freePort(udpToo) {
-    const used = new Set([...this.map.values()].map((s) => s.cfg.port));
+    const used = new Set([...this.map.values()].flatMap((s) => [s.cfg.port, s.cfg.crossplay?.port]));
     let p = udpToo ? 19132 : 25565; while (used.has(p) || !(await portFree(p, udpToo))) p++; return p;
   }
   async create(o) {
@@ -217,11 +218,14 @@ class Servers extends EventEmitter {
         '-Dterminal.jline=false', '-Dterminal.ansi=false', ...fix,
         ...(s.cfg.launch.argsFile ? [`@${s.cfg.launch.argsFile}`] : ['-jar', s.cfg.launch.jar]), 'nogui',
       ];
+      const cross = s.cfg.crossplay;
+      if (cross && !cross.paused && !(await portFree(cross.port, true))) this.note(s, `Port ${cross.port}, which Bedrock friends use, is taken by another program or server on this PC. They cannot join until it is free.`, 'warn');
+      const extra = await this.envFor(s);
       if (s.stopping) throw new UserError('Start was cancelled.');
       if (isBedrock(s)) { // With LAN visibility off the server hides its details, and playit.gg then turns every player away.
         this.writeProps(s, { 'max-threads': cores, ...(s.cfg.tunnel ? { 'enable-lan-visibility': true } : {}) }); this.checkUpdate(s); }
       this.note(s, `Starting with ${isBedrock(s) ? '' : `${(memory / 1024).toFixed(1)} GB RAM and `}${cores} CPU thread${cores > 1 ? 's' : ''}`);
-      const proc = spawn(isBedrock(s) ? path.join(s.dir, s.cfg.launch.exe) : java, args, { cwd: s.dir, windowsHide: true });
+      const proc = spawn(isBedrock(s) ? path.join(s.dir, s.cfg.launch.exe) : java, args, { cwd: s.dir, windowsHide: true, env: { ...process.env, ...extra } });
       s.proc = proc; s.startedAt = Date.now(); s.lastCpu = null;
       this.pipe(s, proc.stdout); this.pipe(s, proc.stderr);
       proc.stdin.on('error', () => {});
@@ -346,11 +350,12 @@ class Servers extends EventEmitter {
   }
   /** Phones and consoles update Minecraft by themselves, and then can only join a server of the same version. */
   async checkUpdate(s) {
-    if (!isBedrock(s) || !s.cfg.installed) return;
-    const now = await bedrock.latest().catch(() => null), next = now && versions.compare(now, s.cfg.version) > 0 ? now : null;
+    if (!s.cfg.installed) return;
+    const now = await (isBedrock(s) ? bedrock.latest() : versions.newestSteady(s.cfg.type)).catch(() => null), next = now && versions.compare(now, s.cfg.version) > 0 ? now : null;
     if (next !== (s.update || null)) { s.update = next; this.changed(s); }
   }
   checkUpdates() { for (const s of this.map.values()) this.checkUpdate(s); }
+  hideUpdate(id) { const s = this.get(id); this.setExtra(id, { skipUpdate: s.update }); }
   setExtra(id, patch) { const s = this.get(id); Object.assign(s.cfg, patch); this.save(s); this.changed(s); }
   async remove(id, trash) {
     const s = this.get(id);

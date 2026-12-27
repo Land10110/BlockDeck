@@ -174,12 +174,25 @@ function serverPage() {
     if (focused) $(`tab-${focused}`)?.focus();
     const news = s.update && !s.progress && !s.hint;
     banner.className = s.progress || s.hint || news ? `banner${s.hint && !s.progress ? ' bad' : ''}` : '';
-    banner.replaceChildren(...(s.progress ? [h('p', null, s.progress.text + (s.progress.pct != null ? `, ${Math.round(s.progress.pct * 100)}%` : '')), h('div', { class: `bar${s.progress.pct == null ? ' wait' : ''}`, style: 'width:240px' }, h('i', { style: s.progress.pct != null ? `width:${s.progress.pct * 100}%` : '' }))] : s.hint ? [h('p', null, s.hint)] : news ? [h('p', null, `Bedrock ${s.update} is out. Friends whose game has updated cannot join until you update too.`), h('button', { class: 'btn small', onclick: () => ask(`Update to Bedrock ${s.update}?`, 'A backup is made first. If the server is on, it goes off for about a minute.', 'Update', () => call('updateBedrock', s.id)) }, 'Update')] : []));
+    banner.replaceChildren(...(s.progress ? [h('p', null, s.progress.text + (s.progress.pct != null ? `, ${Math.round(s.progress.pct * 100)}%` : '')), h('div', { class: `bar${s.progress.pct == null ? ' wait' : ''}`, style: 'width:240px' }, h('i', { style: s.progress.pct != null ? `width:${s.progress.pct * 100}%` : '' }))] : s.hint ? [h('p', null, s.hint)] : news ? [...(!s.bedrock ? [h('p', null, `Minecraft ${s.update} is ready for ${s.typeName}.`), h('button', { class: 'btn small', onclick: (e) => act(e.target, () => versionDialog(s, s.type, s.update)) }, 'See what changes'), h('button', { class: 'btn small', onclick: () => act(null, () => call('hideUpdate', s.id)) }, 'Hide')] : [h('p', null, `Bedrock ${s.update} is out. Friends whose game has updated cannot join until you update too.`), h('button', { class: 'btn small', onclick: () => ask(`Update to Bedrock ${s.update}?`, 'A backup is made first. If the server is on, it goes off for about a minute.', 'Update', () => call('updateBedrock', s.id)) }, 'Update')])] : []));
   };
   const open = () => { app.hooks = { server: app.hooks.head, head: draw }; body.className = 'body'; body.replaceChildren(); if (app.tab === 'addons' && !cur().addons) app.tab = 'console'; ({ console: consoleTab, players, addons, world, files, backups, settings })[app.tab](body); };
   draw(); open(); network(app.id).then(draw).catch(() => {});
   app.hooks.head = draw;
 }
+/** Show what a version change does to the mods before doing it. */
+async function versionDialog(s, type, version) {
+  const p = s.bedrock ? null : await call('versionPlan', s.id, { type, version }), word = s.addons || 'mods', off = p ? [...p.missing, ...p.unknown] : [];
+  const row = (t, l, cls) => l.length ? h('p', null, h('b', null, t), ' ', h('span', { class: cls }, l.join(', '))) : null;
+  const older = cmp(version, s.version) < 0;
+  const go = h('button', { class: 'btn go', onclick: () => { close(); act(null, async () => { const r = await call('changeVersion', s.id, { type, version }); toast(r.off.length ? `Now on ${version}. Turned off for now: ${r.off.join(', ')}.` : `Now on ${version}. Press Start.`, !!r.off.length); }); } }, `Change to ${version}`);
+  const close = dialog(h('h2', null, `${app.types[type].name} ${s.version} to ${version}`), h('p', { class: 'soft' }, 'A backup is made first, and the server goes off while it changes. Friends need the same version in their launcher.'),
+    older && h('p', { class: 'tag', style: 'white-space:normal' }, 'This is an older version. Worlds often break when they go back, so keep the backup.'),
+    p && row(`These ${word} update with it:`, p.ready, 'soft'), row(`No ${version} release yet, so they get turned off:`, p?.missing || [], 'tag'), row(`Not from Modrinth, so BlockDeck cannot check them. They get turned off:`, p?.unknown || [], 'tag'),
+    off.length > 0 && h('p', { class: 'faint' }, 'Nothing is deleted. If your world needs one of these, stay on this version.'),
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => close() }, 'Stay here'), go));
+}
+const cmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 4; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
 async function network(id) { const n = await call('network', id); app.net.set(id, n); return n; }
 const withPort = (host, port) => (port === (cur()?.bedrock ? 19132 : 25565) ? host : `${host}:${port}`);
 const split = (a) => { const i = a.lastIndexOf(':'); return i < 0 ? [a, cur()?.bedrock ? '19132' : '25565'] : [a.slice(0, i), a.slice(i + 1)]; };
@@ -232,7 +245,7 @@ function vital(title, fmt, val, max, of) {
 
 function players(body) {
   if (cur().bedrock) return bedrockPlayers(body);
-  const id = app.id, online = h('div', { class: 'items' }), lists = h('div', { class: 'two' }), name = h('input', { type: 'text', maxLength: 20, placeholder: 'Player name', spellcheck: false, style: 'max-width:240px' });
+  const id = app.id, online = h('div', { class: 'items' }), lists = h('div', { class: 'two' }), name = h('input', { type: 'text', maxLength: 30, placeholder: 'Player name', spellcheck: false, style: 'max-width:240px' });
   const run = async (cmd, n, done) => { if (!/^[A-Za-z0-9_.*]{1,20}$/.test(n)) throw new Error('Type a Minecraft player name first.'); await call('command', id, cmd.replace('%', n)); toast(done.replace('%', n)); setTimeout(saved, 900); };
   const cmdBtn = (label, cmd, done, cls = '') => { const b = h('button', { class: `btn small ${cls}`, onclick: () => act(b, () => run(cmd, name.value.trim(), done)) }, label); return b; };
   const draw = () => { const s = cur(); online.replaceChildren(...(s.players.length ? s.players.map((p) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('b', null, p.name), h('div', { class: 'faint' }, `Here for ${since(p.since)}`)), ...[['Make admin', 'op %', '% is now an admin'], ['Kick', 'kick %', 'Kicked %'], ['Ban', 'ban %', 'Banned %']].map(([t, c, d]) => h('button', { class: `btn small${t === 'Ban' ? ' bad' : ''}`, onclick: () => (t === 'Ban' ? ask(`Ban ${p.name}?`, 'They cannot come back until you unban them.', 'Ban', () => run(c, p.name, d), true) : act(null, () => run(c, p.name, d))) }, t)))) : [h('div', { class: 'none' }, s.status === 'running' ? 'Nobody is playing right now.' : 'Start the server to see who is playing.')])); };
@@ -241,7 +254,7 @@ function players(body) {
     const all = await Promise.all(['ops.json', 'whitelist.json', 'banned-players.json'].map(read));
     lists.replaceChildren(...[['Admins', 'deop %', 'Remove', '% is no longer an admin'], ['Invited (whitelist)', 'whitelist remove %', 'Remove', 'Removed %'], ['Banned', 'pardon %', 'Unban', 'Unbanned %']].map(([t, c, l, d], i) => h('section', { class: 'section' }, h('h2', null, t), h('div', { class: 'items' }, all[i].length ? all[i].map((n) => h('div', { class: 'item' }, h('span', { class: 'grow' }, n), h('button', { class: 'btn small', onclick: () => act(null, () => run(c, n, d)) }, l))) : h('div', { class: 'none' }, 'Empty')))));
   };
-  body.append(h('div', { class: 'stack' }, h('section', { class: 'section' }, h('h2', null, 'Playing now'), online), h('section', { class: 'section' }, h('h2', null, 'Manage a player'), h('div', { class: 'row' }, name, cmdBtn('Invite', 'whitelist add %', 'Invited %'), cmdBtn('Make admin', 'op %', '% is now an admin'), cmdBtn('Ban', 'ban %', 'Banned %', 'bad')), h('p', { class: 'faint' }, 'The server has to be on for these. Admins can run every command, so only pick people you trust.')), lists));
+  body.append(h('div', { class: 'stack' }, h('section', { class: 'section' }, h('h2', null, 'Playing now'), online), h('section', { class: 'section' }, h('h2', null, 'Manage a player'), h('div', { class: 'row' }, name, cmdBtn('Invite', 'whitelist add %', 'Invited %'), cur().crossplay && (() => { const b = h('button', { class: 'btn small', onclick: () => act(b, async () => { const n = name.value.trim().replace(/^\./, '').replace(/ /g, '_'); if (!/^[\p{L}\p{N}_#]{1,30}$/u.test(n)) throw new Error('Type their Xbox gamertag first.'); await call('command', id, `fwhitelist add ${n}`); toast(`Inviting ${n}. The console says if it worked.`); setTimeout(saved, 2500); }) }, 'Invite Bedrock'); return b; })(), cmdBtn('Make admin', 'op %', '% is now an admin'), cmdBtn('Ban', 'ban %', 'Banned %', 'bad')), h('p', { class: 'faint' }, 'The server has to be on for these. Admins can run every command, so only pick people you trust.')), lists));
   draw(); saved(); const head = app.hooks.head; app.hooks.server = () => { head?.(); draw(); };
 }
 
@@ -289,7 +302,23 @@ function addons(body) {
 function world(body) {
   const id = app.id, el = h('div', { class: 'stack' }); body.append(el); let result = null, busy = false;
   const B = (text, cls, fn) => { const b = h('button', { class: `btn ${cls}`, onclick: () => act(b, async () => { try { await fn(); } finally { await refresh(); } }) }, text); return b; };
-  const refresh = async () => { if (app.id !== id || app.tab !== 'world' || busy) return; busy = true; try { draw(await network(id)); app.hooks.head?.(); } finally { busy = false; } };
+  const refresh = async () => { if (app.id !== id || app.tab !== 'world' || busy) return; busy = true; try { const n = await network(id); if (!cur().bedrock) cross = await call('crossplay', id); if (app.id !== id || app.tab !== 'world') return; draw(n); app.hooks.head?.(); } finally { busy = false; } };
+  let cross = null, crossTest = null;
+  const crossBox = (n, s, t) => {
+    if (s.bedrock) return null;
+    const c = cross, addr = n.crossAddress, two = (k, v, i) => h('div', { class: 'addr' }, h('span', { style: 'width:70px' }, k), h('span', { class: 'mono grow' }, v), h('button', { class: `btn${i ? '' : ' go'}`, onclick: () => copy(v) }, 'Copy'));
+    const test = h('button', { class: 'btn', disabled: s.status !== 'running', onclick: () => act(test, async () => { crossTest = 'Checking'; draw(n); const r = await call('checkOnline', addr, true); crossTest = r.online ? `It works. Phones can see your server (${r.version}).` : 'Not visible yet. Give it a minute after starting, then try again.'; draw(n); }) }, 'Test from the internet');
+    return h('section', { class: 'box section' }, h('h2', null, 'Bedrock friends on this server (crossplay)'),
+      !c ? h('p', { class: 'soft' }, 'Checking what this server supports.')
+      : !c.on ? [h('p', { class: 'soft' }, 'Friends on phones, tablets and Minecraft for Windows play together with your Java friends. They do not need to own Java.'), c.ok ? h('div', null, B('Turn on crossplay', 'go', async () => { const r = await call('crossplayOn', id); toast(`Added ${r.added.join(', ')}.${r.needsRestart ? ' Restart the server to use it.' : ''}`); })) : h('p', { class: 'tag', style: 'white-space:normal' }, c.why)]
+      : [addr ? [two('Address', addr, 0), two('Port', '19132', 1), h('p', { class: 'soft' }, 'In Minecraft on the phone: Play, Servers, Add Server, then fill in both.'), h('div', { class: 'row' }, test, h('span', { class: 'soft' }, crossTest || (s.status !== 'running' ? 'Start the server to test it.' : '')))]
+        : t.phase === 'none' ? h('p', { class: 'soft' }, 'Connect playit.gg above to let Bedrock friends join from anywhere.')
+        : h('div', null, B('Get a Bedrock address', 'go', () => call('crossplayOpen', id))),
+        c.needsRestart && h('div', { class: 'row' }, h('span', { class: 'tag' }, 'Restart the server to finish.'), h('button', { class: 'btn small', onclick: (e) => act(e.target, () => call('restart', id)) }, 'Restart now')),
+        c.clientMods.length > 0 && h('p', { class: 'tag', style: 'white-space:normal' }, `Bedrock friends cannot see things added by: ${c.clientMods.join(', ')}. They may not be able to join.`),
+        h('p', { class: 'faint' }, `At home: ${n.lan}, port ${c.port}. Their names start with a dot, like .Steve. Whitelist on? Invite them on the Players tab with Invite Bedrock.`),
+        h('div', null, h('button', { class: 'btn small', disabled: s.status !== 'offline' && s.status !== 'crashed', onclick: () => ask('Turn off crossplay?', 'Geyser and Floodgate go to the Recycle Bin. Bedrock friends can no longer join.', 'Turn off', async () => { await call('crossplayOff', id); refresh(); }, true) }, 'Turn off crossplay'))]);
+  };
   const draw = (n) => {
     const s = cur(), a = bestAddress(n), t = n.tunnel, claiming = ['downloading', 'claiming'].includes(t.phase);
     const check = h('button', { class: 'btn', disabled: s.status !== 'running', onclick: () => act(check, async () => { result = 'Asking a server on the internet to look for yours'; draw(n); const r = await call('checkOnline', a.text, s.bedrock); result = r.online ? `It works. The internet can see your server${r.version ? ` (${r.version})` : ''}.` : 'Not visible yet. A new address can take a few minutes, so try again shortly.'; draw(n); }) }, 'Test from the internet');
@@ -303,6 +332,7 @@ function world(body) {
           : t.phase === 'none' ? h('div', { class: 'row' }, B('Connect playit.gg', 'go', async () => { await call('tunnelConnect'); await call('tunnelOpen', id); }))
           : [h('div', { class: 'row' }, B('Get a public address', 'go', () => call('tunnelOpen', id)), h('button', { class: 'btn', onclick: () => call('link', 'https://playit.gg/account/tunnels') }, 'Open playit.gg')), t.approve ? h('p', { class: 'tag', style: 'white-space:normal' }, 'playit.gg wants you to approve this address. Press Open playit.gg, approve the new tunnel, then come back.') : t.pending ? h('p', { class: 'soft' }, 'playit.gg is preparing your address.') : null],
         t.phase !== 'none' && !claiming && h('div', null, h('button', { class: 'btn small', onclick: () => ask('Unlink playit.gg from this PC?', 'Your servers lose their public address here. You can link it again later.', 'Unlink', async () => { await call('tunnelUnlink'); refresh(); }, true) }, 'Unlink playit.gg'))),
+      crossBox(n, s, t),
       h('section', { class: 'box section' }, h('h2', null, 'Open a port on your router'), h('p', { class: 'soft' }, `Slightly faster, but shows your home IP address to players. BlockDeck opens port ${n.port} while the server is on and closes it after. If Windows asks to let the server through the firewall, choose Allow.`),
         h('div', { class: 'row' }, n.upnpWanted ? B('Turn off', '', () => call('upnpOff', id)) : B('Open the port for me', '', async () => { const r = await call('upnpOn', id); toast(`${r.router} is ready.`); }), n.upnpWanted && h('span', { class: `state ${n.upnpOpen ? 'running' : ''}` }, n.upnpOpen ? 'Port open' : 'Opens when the server starts'))),
       h('section', { class: 'box section' }, h('h2', null, 'At home'), ...[['Same Wi-Fi', withPort(n.lan, n.port)], ['This PC', withPort(s.bedrock ? '127.0.0.1' : 'localhost', n.port)]].map(([k, v]) => h('div', { class: 'row' }, h('span', { style: 'width:110px' }, k), h('span', { class: 'mono grow' }, v), h('button', { class: 'btn small', onclick: () => copy(v) }, 'Copy')))),
@@ -353,7 +383,7 @@ async function settings(body) {
   }
   const save = h('button', { class: 'btn go', onclick: () => act(save, async () => { const r = await call('update', id, { config: cfg, properties: ch }); toast(r.needsRestart ? 'Saved. Restart the server to use the new settings.' : 'Saved.'); network(id); }) }, 'Save settings');
   let type = s.type, version = s.version; const ver = h('select', { onchange: () => (version = ver.value) }); const types = select(Object.entries(app.types).filter(([, t]) => !!t.bedrock === s.bedrock).map(([k, t]) => [k, t.name]), type, async (v) => { type = v; await fillVersions(ver, v, version); version = ver.value; });
-  const swap = h('button', { class: 'btn', onclick: () => { if (type === s.type && version === s.version) return act(swap, () => call('install', id)); if (!version) return; ask(`Change to ${app.types[type].name} ${version}?`, 'A backup is made first. Moving to an older version can break the world, and mods made for another version may need updating.', 'Change', () => call('changeVersion', id, { type, version })); } }, 'Change or reinstall');
+  const swap = h('button', { class: 'btn', onclick: () => { if (type === s.type && version === s.version) return act(swap, () => call('install', id)); if (version) act(swap, () => versionDialog(cur(), type, version)); } }, 'Change or reinstall');
   fillVersions(ver, type, version);
   body.append(h('div', { class: 'stack' },
     h('section', { class: 'section' }, h('h2', null, 'Specs'), field('Server name', name), h('div', { class: 'two' }, !s.bedrock && slider('RAM', 1024, m.maxServerMb, 512, s.memoryMb, gb, (v) => (cfg.memoryMb = v)), slider('CPU threads', 1, m.cores, 1, s.cores, String, (v) => (cfg.cores = v))), h('label', { class: 'check' }, auto, h('span', null, 'Start again by itself after a crash'))),

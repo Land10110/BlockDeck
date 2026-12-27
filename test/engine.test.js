@@ -19,6 +19,7 @@ const mock = http.createServer((q, r) => {
       const type = body.protocol.details, id = `t${tunnels.length + 1}`;
       tunnels.push({ id, name: body.name, tunnel_type: type, display_address: type === 'minecraft-java' ? 'cool-name.joinmc.link' : 'phone-friends.tun.ply.gg:64589', agent_config: body.origin.data.config }); return ok({ id });
     }
+    if (q.url === '/v1/tunnels/list') return ok({ tunnels: tunnels.map((x) => ({ id: x.id, tunnel_type: x.tunnel_type, nethernet_token: x.tunnel_type === 'nethernet' ? 'pnx1.a.b' : null, origin: { details: { config_data: x.agent_config } } })) });
     if (q.url === '/v1/agents/rundata') return ok({ agent_id: 'agent-1', tunnels, pending: [], notices: [], permissions: { account_status: 'verified' } });
     r.statusCode = 404; r.end('{}');
   });
@@ -121,6 +122,28 @@ test('engine', async (t) => {
     x.cfg.port = 31877; m.writeProps(x, { 'server-port': 31877 });
     assert.equal(await tun.open(b.id), 'phone-friends.tun.ply.gg'); assert.equal(tun.addressFor(31877, false), 'cool-name.joinmc.link'); assert.deepEqual(tunnels.map((q) => q.tunnel_type), ['minecraft-java', 'nethernet-with-signaling']); tun.unlink();
     m.map.delete(b.id);
+  });
+  await t.test('crossplay: settings for Geyser, its own address, and a taken port', async () => {
+    const { Crossplay } = require('../src/main/crossplay'), cross = new Crossplay(m, mods); m.envFor = async (x) => cross.env(x);
+    assert.deepEqual(cross.env(s), {}); m.setExtra(v.id, { crossplay: { port: 31990, files: [] } });
+    assert.equal(cross.env(s).GEYSER_BEDROCK_SIGNALING_MODE, 'builtin'); assert.equal(cross.env(s).GEYSER_BEDROCK_PORT, '31990');
+    tunnels.length = 0; const tun = new Tunnel(m); fs.writeFileSync(tun.secretFile, 'secret_key = "' + 'ab'.repeat(32) + '"'); tun.run = async function () { this.proc = { stdin: { end() {} }, kill() {} }; };
+    assert.equal(await tun.open(v.id, true), 'phone-friends.tun.ply.gg'); assert.equal(tunnels[0].tunnel_type, 'nethernet'); assert.equal(tunnels[0].name, `blockdeck ${v.id} bedrock`);
+    assert.equal(cross.env(s).GEYSER_BEDROCK_SIGNALING_NXS_TOKEN, 'pnx1.a.b'); assert.equal(cross.env(s).GEYSER_BEDROCK_SIGNALING_MODE, 'hybrid');
+    assert.ok(!JSON.stringify(m.view(s)).includes('pnx1'), 'the token must not reach the page'); tun.unlink();
+    if (s.proc) await m.stop(v.id); const u = require('dgram').createSocket('udp4'); await new Promise((r) => u.bind(31990, r)); await m.start(v.id); await until(() => s.status === 'running'); assert.ok(text.some((l) => l.k === 'warn' && /Port 31990/.test(l.t))); await new Promise((r) => u.close(r));
+    m.command(v.id, 'test-chat <Bob> ]: Registered with the external signaling service'); m.command(v.id, 'test-chat [Geyser] ok'); await until(() => text.some((l) => /\[Geyser\] ok/.test(l.t))); assert.equal(s.crossReady, false);
+    m.command(v.id, 'test-chat [Geyser-Spigot] Registered with the external signaling service'); await until(() => s.crossReady);
+    m.setExtra(v.id, { crossplay: { ...s.cfg.crossplay, paused: true } }); assert.deepEqual(cross.env(s), {}); m.setExtra(v.id, { crossplay: null }); await m.stop(v.id);
+  });
+  await t.test('changing version brings ready mods along and only turns the others off', async () => {
+    const dir = mods.ctx(v.id).dir; for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f)); for (const f of ['good-1.jar', 'old.jar', 'mine.jar', 'off-1.jar.disabled']) fs.writeFileSync(path.join(dir, f), f);
+    const ver = (n) => ({ project_id: n, files: [{ primary: true, filename: `${n}-2.jar` }] }), steps = [];
+    const fake = Object.assign(Object.create(mods), { plan: async () => ({ ready: [{ file: 'good-1.jar', name: 'Good', enabled: true, version: ver('good') }, { file: 'off-1.jar.disabled', name: 'Off', enabled: false, version: ver('off') }], missing: [{ file: 'old.jar', name: 'Old', enabled: true }], unknown: [{ file: 'mine.jar', name: 'Mine', enabled: true }] }), installVersion: async (i, p, x, old) => { fs.rmSync(path.join(dir, old)); fs.writeFileSync(path.join(dir, `${p}-2.jar`), 'new'); } });
+    m.install = async (i, c) => { steps.push('install'); s.cfg.version = c.version; }; const realB = backups.create.bind(backups); const b = { create: async (...a) => { steps.push('backup'); return realB(...a); } };
+    const r = await require('../src/main/upgrade')({ servers: m, mods: fake, backups: b, crossplay: null })(v.id, { type: 'paper', version: '26.5' });
+    assert.deepEqual(steps, ['backup', 'install']); assert.deepEqual(r.off, ['Old', 'Mine']); assert.deepEqual(fs.readdirSync(dir).sort(), ['good-2.jar', 'mine.jar.disabled', 'off-2.jar.disabled', 'old.jar.disabled']);
+    await assert.rejects(require('../src/main/upgrade')({ servers: m, mods: fake, backups: { create: async () => { throw new Error('disk full'); } }, crossplay: null })(v.id, { type: 'paper', version: '26.6' }), /disk full/); assert.equal(s.cfg.version, '26.5');
   });
   await t.test('reloading finds the server again', async () => { await m.stop(v.id); const again = new Servers(); again.load(); assert.equal(again.list().find((q) => q.id === v.id).name, 'My  Tést!'); });
   procstats.stop(); mock.close();

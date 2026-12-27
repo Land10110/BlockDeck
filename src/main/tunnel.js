@@ -131,19 +131,26 @@ class Tunnel extends EventEmitter {
     return a ? (bedrock ? a.replace(/:\d+$/, '') : a) : null;
   }
 
-  /** Give one server a public address. */
-  async open(id) {
-    const s = this.servers.get(id), port = this.servers.readPort(s);
+  /** Geyser signs in to playit.gg with its tunnel's own token. It is as private as a password. */
+  async geyserToken(port) {
+    const { tunnels } = await this.call('/v1/tunnels/list', {});
+    const t = tunnels.find((x) => x.tunnel_type === 'nethernet' && Number(x.origin?.details?.config_data?.fields?.find((f) => f.name === 'local_port')?.value) === port);
+    return t?.nethernet_token || null;
+  }
+  /** Give one server a public address. `cross` is the Bedrock door of a Java server. */
+  async open(id, cross = false) {
+    const s = this.servers.get(id), port = cross ? s.cfg.crossplay?.port : this.servers.readPort(s);
+    if (!port) throw new UserError('Turn on crossplay first.');
     if (!this.secret()) throw new UserError('Connect playit.gg first.');
     if (!this.proc) await this.run();
-    const bedrock = isBedrock(s);
+    const bedrock = cross || isBedrock(s), type = cross ? 'nethernet' : bedrock ? 'nethernet-with-signaling' : 'minecraft-java';
     await this.refresh();
-    const name = `blockdeck ${id}`.slice(0, 60);
+    const name = `blockdeck ${id}`.slice(0, 50) + (cross ? ' bedrock' : '');
     if (!this.match(port, bedrock) && !this.state.waitingNames.includes(name)) {
       try {
         await this.call('/v1/tunnels/create', {
           name,
-          protocol: { type: 'tunnel-type', details: bedrock ? 'nethernet-with-signaling' : 'minecraft-java' },
+          protocol: { type: 'tunnel-type', details: type },
           origin: { type: 'agent', data: { agent_id: null, config: { fields: [{ name: 'local_ip', value: '127.0.0.1' }, { name: 'local_port', value: String(port) }] } } },
           endpoint: { type: 'region', details: { region: 'global', port: null } },
           enabled: true,
@@ -152,11 +159,12 @@ class Tunnel extends EventEmitter {
         const why = typeof e.reason === 'string' ? e.reason : null;
         this.servers.setExtra(id, { tunnel: true });
         if (WHY[why]) throw new UserError(WHY[why]);
-        throw new UserError(`playit.gg would not create the address automatically (${why || e.message}). On playit.gg, create a ${bedrock ? '"nethernet-with-signaling"' : '"Minecraft Java"'} tunnel with local port ${port}, and it will show up here.`, 'MANUAL');
+        throw new UserError(`playit.gg would not create the address automatically (${why || e.message}). On playit.gg, create a "${type}" tunnel with local port ${port}, and it will show up here.`, 'MANUAL');
       }
       for (let n = 0; n < 20 && !this.match(port, bedrock) && !this.state.approve; n++) { await sleep(1500); await this.refresh(); }
     }
     this.servers.setExtra(id, { tunnel: true });
+    if (cross) this.servers.setExtra(id, { crossplay: { ...s.cfg.crossplay, token: await this.geyserToken(port) } });
     return this.addressFor(port, bedrock);
   }
 }

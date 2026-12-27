@@ -46,10 +46,17 @@ class Mods {
     await this.installOne(id, { projectId }, added, missing, seen, true);
     return { added, missing, needsRestart: !!this.servers.get(id).proc };
   }
+  /** Install one exact release (already looked up), plus what it depends on. */
+  async installVersion(id, projectId, version, oldFile) {
+    const added = [], missing = [];
+    const file = await this.installOne(id, { projectId, version }, added, missing, new Set(), true);
+    if (oldFile && oldFile.replace(/\.disabled$/i, '') !== file) { const { dir } = this.ctx(id); this.unlink(dir, oldFile.replace(/\.disabled$/i, '')); }
+    return { file, added, missing };
+  }
   async installOne(id, want, added, missing, seen, top) {
     const { s, t, dir, kind } = this.ctx(id);
-    let v = null;
-    if (want.versionId) { v = await getJson(`${API}/version/${J(want.versionId)}`); if (!v.game_versions.includes(s.cfg.version)) v = null; }
+    let v = want.version || null;
+    if (!v && want.versionId) { v = await getJson(`${API}/version/${J(want.versionId)}`); if (!v.game_versions.includes(s.cfg.version)) v = null; }
     const pid = want.projectId || v?.project_id;
     if (!pid || seen.has(pid)) return;
     seen.add(pid);
@@ -68,7 +75,9 @@ class Mods {
     this.saveIndex(s, ix);
     added.push(project.title);
     for (const d of v.dependencies || []) if (d.dependency_type === 'required') await this.installOne(id, { projectId: d.project_id, versionId: d.version_id }, added, missing, seen, false);
+    return name;
   }
+  fileOf(v) { return path.basename((v.files.find((f) => f.primary) || v.files[0]).filename); }
   unlink(dir, f) {
     for (const x of [f, `${f}.disabled`]) {
       try { fs.rmSync(path.join(dir, x), { force: true }); }
@@ -95,9 +104,31 @@ class Mods {
     }
     return ok;
   }
+  hashes(id) {
+    const { dir } = this.ctx(id), out = {};
+    for (const m of this.list(id)) out[crypto.createHash('sha512').update(fs.readFileSync(path.join(dir, m.file))).digest('hex')] = m;
+    return out;
+  }
+  /** What would happen to each add-on if this server moved to another Minecraft version. */
+  async plan(id, type, version, skip = []) {
+    const s = this.servers.get(id), t = TYPES[type];
+    // Plugins and mods live in different folders, so nothing carries over between them.
+    if (!t.addons || t.addons !== TYPES[s.cfg.type].addons) return { ready: [], missing: [], unknown: [] };
+    const all = this.hashes(id), mine = Object.fromEntries(Object.entries(all).filter(([, m]) => !skip.includes(m.file.replace(/\.disabled$/i, ''))));
+    const hashes = Object.keys(mine), ready = [], missing = [], unknown = [];
+    if (!hashes.length) return { ready, missing, unknown };
+    const ask = (route, extra) => getJson(`${API}/${route}`, { method: 'POST', body: { hashes, algorithm: 'sha512', ...extra } });
+    const known = await ask('version_files', {});
+    const next = await ask('version_files/update', { loaders: t.loaders, game_versions: [version] });
+    for (const h of hashes) {
+      const m = mine[h], v = next[h];
+      if (v?.game_versions.includes(version)) ready.push({ file: m.file, name: m.name, enabled: m.enabled, version: v });
+      else (known[h] ? missing : unknown).push({ file: m.file, name: m.name, enabled: m.enabled });
+    }
+    return { ready, missing, unknown };
+  }
   async updates(id) {
-    const { s, t, dir } = this.ctx(id), hashes = {};
-    for (const m of this.list(id)) hashes[crypto.createHash('sha512').update(fs.readFileSync(path.join(dir, m.file))).digest('hex')] = m;
+    const { s, t } = this.ctx(id), hashes = this.hashes(id);
     if (!Object.keys(hashes).length) return [];
     const r = await getJson(`${API}/version_files/update`, { method: 'POST', body: { hashes: Object.keys(hashes), algorithm: 'sha512', loaders: t.loaders, game_versions: [s.cfg.version] } });
     return Object.entries(r).filter(([h, v]) => hashes[h] && v.version_type === 'release' && !v.files.some((f) => f.hashes.sha512 === h)).map(([h, v]) => ({ file: hashes[h].file, name: hashes[h].name, projectId: v.project_id, version: v.version_number }));
