@@ -14,7 +14,7 @@ const { UserError, isBedrock } = require('./servers');
 const CARD = 'blockdeck-server.json';
 // Only plain choices travel. How to start the server never does, so a file from someone else cannot name a program to run.
 const TRAVELS = ['name', 'type', 'version', 'memoryMb', 'cores', 'autoRestart', 'backupHours', 'backupKeep', 'known', 'auto'];
-const NOT_FILES = /^(libraries|versions|cache|bundler|logs|crash-reports|\.fabric|\.git)$|\.(jar|exe|bat|cmd|sh|ps1|dll|pid)$|^(blockdeck|blockdeck-server)\.json$|^eula\.txt$/i;
+const NOT_FILES = /^(libraries|versions|cache|bundler|logs|crash-reports|\.fabric|\.blockdeck|\.git)$|\.(jar|exe|bat|cmd|sh|ps1|dll|pid)$|^(blockdeck|blockdeck-server)\.json$|^eula\.txt$/i;
 const listing = async (zip) => (await tar(['-tf', zip])).split(/\r?\n/).filter(Boolean).map((f) => f.replace(/^\.\//, ''));
 
 /** The nearest folder that holds `name`, looking a few levels down. */

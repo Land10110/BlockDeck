@@ -7,7 +7,7 @@ const { UserError, isBedrock } = require('./servers');
 const bedrock = require('./bedrock');
 
 // Things the app can download again; leaving them out keeps backups small.
-const SKIP = new Set(['libraries', 'versions', 'cache', 'bundler', 'logs', 'crash-reports', 'blockdeck.pid', 'blockdeck.json', 'blockdeck.json.tmp', '.fabric']);
+const SKIP = new Set(['libraries', 'versions', 'cache', 'bundler', 'logs', 'crash-reports', 'blockdeck.pid', 'blockdeck.json', 'blockdeck.json.tmp', '.fabric', '.blockdeck']);
 const NAME = /^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(_[a-z-]+)?\.zip$/;
 
 class Backups {
@@ -21,6 +21,7 @@ class Backups {
   async pack(s, dest, extra = []) {
     const id = s.cfg.id; if (this.busy.has(id)) throw new UserError('A backup is already being made.');
     this.busy.add(id); const part = path.join(paths.tmp, `pack-${id}-${Date.now()}.zip`), stage = `${part}.d`, live = s.status === 'running', skip = extra.length ? new Set(['eula.txt']) : new Set();
+    this.onPack?.(s, true);
     try {
       let items;
       if (isBedrock(s)) { if (live) await bedrock.snapshot(s, stage); else if (s.proc) throw new UserError('Wait until the server has finished starting or stopping.'); items = bedrock.backupItems(s, live ? stage : s.dir); }
@@ -32,7 +33,7 @@ class Backups {
       // session.lock is held open by the running server and is worthless in a copy.
       await tar(['-a', '-cf', part, '--exclude', 'session.lock', ...[...items, ...extra].flatMap(([d, i]) => ['-C', d, i])]);
       fs.rmSync(dest, { force: true }); try { fs.renameSync(part, dest); } catch { fs.copyFileSync(part, dest); }
-    } finally { fs.rmSync(part, { force: true }); fs.rmSync(stage, { recursive: true, force: true }); if (live && s.proc && !isBedrock(s)) this.servers.command(id, 'save-on'); this.busy.delete(id); }
+    } finally { fs.rmSync(part, { force: true }); fs.rmSync(stage, { recursive: true, force: true }); if (live && s.proc && !isBedrock(s)) this.servers.command(id, 'save-on'); this.onPack?.(s, false); this.busy.delete(id); }
   }
   async create(id, tag = '') {
     const s = this.servers.get(id), d = new Date(), z = (n) => String(n).padStart(2, '0');

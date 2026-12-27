@@ -25,13 +25,21 @@ const { Automation, tidy } = require('./automation');
 const controls = require('./controls');
 const discord = require('./discord');
 const updates = require('./updates');
+const { PlayerSaves } = require('./playersaves');
+const { Texture, PORT: PACK_PORT } = require('./texture');
 
 const servers = new Servers();
 servers.load();
 const mods = new Mods(servers), backups = new Backups(servers), tunnel = new Tunnel(servers), crossplay = new Crossplay(servers, mods);
-const packs = new packsApi.Packs(servers, mods), move = new Move(servers, backups), automation = new Automation(servers);
+const packs = new packsApi.Packs(servers, mods), move = new Move(servers, backups), automation = new Automation(servers), saves = new PlayerSaves(servers, backups), texture = new Texture(servers);
+servers.taken = [PACK_PORT]; servers.javaExtra = (s) => saves.prepare(s); backups.onPack = (s, on) => saves.pause(s, on); saves.start();
+let lan = null; const lanSoon = () => upnp.lanIp().then((ip) => { lan = ip; });
+// Friends anywhere get your own pack through playit.gg. Without it, only people on the same Wi-Fi can.
+texture.reach = () => { const p = texture.port; if (!p) return null; return tunnel.addressFor(p) || (lan && !tunnel.secret() ? `${lan}:${p}` : null); };
 servers.fillIn = async (s, onProgress) => { if (s.cfg.pack && !s.cfg.pack.done) await packs.unpack(s, onProgress); if (s.cfg.from) await move.unpack(s, onProgress); };
 servers.envFor = async (s) => {
+  if (s.cfg.texture) { if (s.cfg.texture.kind === 'own') { await lanSoon(); await texture.listen(); if (tunnel.secret()) await tunnel.refresh().catch(() => {}); } texture.apply(s); if (s.cfg.texture.kind === 'own' && !texture.link(s.cfg.texture)) servers.note(s, 'Your texture pack has no address yet, so friends do not get it. See the World tab.', 'warn'); }
+  s.textureStarted = texture.stamp(s);
   await crossplay.freshen(s);
   const c = s.cfg.crossplay;
   // The token can change on playit.gg, so ask again; if playit.gg is unreachable the last one still works.
@@ -69,12 +77,12 @@ servers.on('stopped', (s) => tell(s, s.status === 'crashed' ? 'crashed' : 'stopp
 servers.on('player', (s, who, here) => tell(s, here ? 'join' : 'leave', { who, count: s.players.size }));
 async function lookForUpdate() { newer = await updates.look(app.getVersion()).catch(() => null); if (newer) send('newer', { version: newer.version, notes: newer.notes }); }
 servers.on('started', (s) => {
-  if (s.cfg.tunnel) tunnel.run().catch(() => {});
+  if (s.cfg.tunnel || (s.cfg.texture?.kind === 'own' && tunnel.secret())) tunnel.run().catch(() => {});
   if (s.cfg.upnp) upnp.map(servers.readPort(s), isBedrock(s)).then(() => send('network')).catch((e) => servers.note(s, `Port forwarding: ${e.message}`, 'warn'));
 });
 servers.on('stopped', (s) => {
   if (s.cfg.upnp) upnp.unmap(servers.readPort(s));
-  if (!servers.list().some((x) => x.tunnel && ['starting', 'running', 'stopping'].includes(x.status))) tunnel.stop();
+  if (!servers.list().some((x) => (x.tunnel || x.texture?.kind === 'own') && ['starting', 'running', 'stopping'].includes(x.status))) tunnel.stop();
 });
 
 const api = {
@@ -117,6 +125,12 @@ const api = {
     return r.canceled ? [] : mods.addLocal(id, r.filePaths);
   },
 
+  playerSaves: (id) => saves.list(id), playerHistory: (id, u) => saves.history(id, u), playerRestore: (id, u, at) => saves.restore(id, u, at), playerSavesOn: (id, on) => servers.setExtra(id, { playerSaves: !!on }),
+  texture: async (id) => { if (texture.needed()) { await lanSoon(); await texture.listen(); } return { ...texture.state(id), playit: !!tunnel.secret(), home: !!texture.port && !tunnel.addressFor(texture.port) }; },
+  textureSearch: (id, q) => texture.search(id, q), texturePick: (id, p) => texture.pick(id, p), textureRequire: (id, on) => texture.require(id, on), textureClear: (id) => texture.clear(id),
+  textureLink: (id, u) => texture.fromLink(id, u),
+  textureOwn: async (id) => { const s = servers.get(id), r = await dialog.showOpenDialog(win, { title: 'Pick a texture pack', filters: [{ name: 'Texture pack', extensions: isBedrock(s) ? ['mcpack', 'zip'] : ['zip'] }], properties: ['openFile'] }); if (r.canceled) return null; const t = await texture.own(id, r.filePaths[0]); if (!isBedrock(s)) { await lanSoon(); await texture.listen(); texture.apply(s); } return t; },
+  textureShare: async (id) => { const p = await texture.listen(); await tunnel.openPort(p, 'blockdeck texture packs', 'BlockDeck texture packs'); for (const s of servers.map.values()) if (s.cfg.texture?.kind === 'own') texture.apply(s); return true; },
   packSearch: (q, o) => packsApi.search(q, o), packReleases: (id) => packsApi.releases(id), packCreate: (o) => packs.create(o),
   friendInfo: async (id) => { const f = await packs.forFriends(id); return { mods: [...f.link, ...f.own].map((m) => m.name), own: f.own.map((m) => m.name), skip: f.skip, pack: servers.get(id).cfg.pack || null }; },
   friendPack: async (id, plain) => {
@@ -235,6 +249,7 @@ async function stopAll() {
   send('quitting');
   await Promise.race([Promise.all(servers.anyBusy().map((s) => servers.stop(s.cfg.id))), new Promise((r) => setTimeout(r, 60e3))]);
   await Promise.all(upnp.openPorts().map((p) => upnp.unmap(p)));
+  texture.close();
   await Promise.race([Promise.allSettled([...telling]), new Promise((r) => setTimeout(r, 4000))]); // let "server is off" reach Discord
   tunnel.stop(); procstats.stop();
 }
@@ -245,7 +260,7 @@ app.on('window-all-closed', () => { tunnel.stop(); procstats.stop(); app.quit();
 app.whenReady().then(() => {
   app.setAppUserModelId('app.blockdeck.desktop');
   createWindow();
-  automation.start(); automation.withApp(); lookForUpdate(); setInterval(lookForUpdate, 12 * 3600e3);
+  lanSoon().then(() => texture.listen()); automation.start(); automation.withApp(); lookForUpdate(); setInterval(lookForUpdate, 12 * 3600e3);
   servers.checkUpdates(); setInterval(() => servers.checkUpdates(), 6 * 3600e3);
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
   tray.setToolTip('BlockDeck');

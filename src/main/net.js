@@ -43,7 +43,7 @@ async function cachedJson(url, ttlMs = 10 * 60e3) {
 }
 
 /** Stream a file to disk, checking its hash before it gets its final name. */
-async function download(url, dest, { hash, onProgress, stallMs = 45000 } = {}) {
+async function download(url, dest, { hash, onProgress, stallMs = 45000, max = Infinity } = {}) {
   if (!url.startsWith('https://')) throw new Error('Refusing a download that is not https.');
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   const part = `${dest}.${crypto.randomBytes(4).toString('hex')}.part`;
@@ -59,7 +59,7 @@ async function download(url, dest, { hash, onProgress, stallMs = 45000 } = {}) {
       for await (const chunk of source) {
         clearTimeout(timer); timer = setTimeout(() => ctl.abort(), stallMs);
         digest?.update(chunk);
-        done += chunk.length;
+        done += chunk.length; if (done > max) throw new Error('That file is too large.');
         onProgress?.(done, total);
         yield chunk;
       }

@@ -98,6 +98,7 @@ class Servers extends EventEmitter {
     if (!line.trim()) return;
     // An answer to a question BlockDeck asked by itself does not belong in the console.
     if (s.asking && s.asking.mine.test(line) && !line.includes('<')) { s.asking.got.push(line); if (s.asking.last.test(line)) s.asking.done(); return; }
+    this.emit('line', s, line);
     const m = /[\[/ ](INFO|WARN|ERROR|FATAL|SEVERE|WARNING|DEBUG)\]/.exec(line.slice(0, 90));
     if (m) s.lastLevel = /ERROR|FATAL|SEVERE/.test(m[1]) ? 'error' : /WARN/.test(m[1]) ? 'warn' : 'info';
     else if (/^\s+at |^Caused by:|Exception/.test(line)) s.lastLevel = 'error';
@@ -119,7 +120,7 @@ class Servers extends EventEmitter {
 
   // ---- create / install ----
   async freePort(udpToo) {
-    const used = new Set([...this.map.values()].flatMap((s) => [s.cfg.port, s.cfg.crossplay?.port]));
+    const used = new Set([...this.map.values()].flatMap((s) => [s.cfg.port, s.cfg.crossplay?.port]).concat(this.taken || []));
     let p = udpToo ? 19132 : 25565; while (used.has(p) || !(await portFree(p, udpToo))) p++; return p;
   }
   async create(o) {
@@ -219,7 +220,7 @@ class Servers extends EventEmitter {
         `-Xms${Math.min(1024, memory)}M`, `-Xmx${memory}M`, `-XX:ActiveProcessorCount=${cores}`,
         '-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=200', '-XX:+DisableExplicitGC',
         '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-Dstdin.encoding=UTF-8',
-        '-Dterminal.jline=false', '-Dterminal.ansi=false', ...fix,
+        '-Dterminal.jline=false', '-Dterminal.ansi=false', ...fix, ...(this.javaExtra?.(s) || []),
         ...(s.cfg.launch.argsFile ? [`@${s.cfg.launch.argsFile}`] : ['-jar', s.cfg.launch.jar]), 'nogui',
       ];
       const cross = s.cfg.crossplay;

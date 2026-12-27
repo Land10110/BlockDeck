@@ -24,6 +24,8 @@ On a Paper, Purpur, Fabric or NeoForge server, open **Play worldwide** and press
 - **Modpacks:** New server, then Modpack, installs a pack from Modrinth.
 - **Friend pack:** on a modded server, the Mods tab makes one file with every mod friends need, your homemade ones and the server address included.
 - **Move:** Backups, then Save as one file. On the other PC: New server, then Bring in a server. The World tab takes a single-player world or a `.mcworld`.
+- **Player saves:** every player is saved every 10 seconds, and the Backups tab puts one player back to an earlier moment without touching the world.
+- **Texture pack:** the World tab picks one pack that friends download while joining.
 - **World** and **Players** tabs: time, weather, rules, game modes, items and teleports without typing commands.
 - **Automate:** daily restart, stop when empty, repeated messages, start with Windows, and Discord messages.
 
@@ -40,10 +42,10 @@ Version lists and mods are read live, so a new Minecraft version shows up withou
 
 Servers, backups and Java are kept in `%USERPROFILE%\BlockDeck`.
 
-- `src/main`: engine. `servers.js` runs servers, `versions.js` downloads them, `mods.js` is Modrinth, `tunnel.js` is playit.gg, `upnp.js` is router port forwarding, `backups.js` is zips, `bedrock.js` is Mojang's Bedrock server, `crossplay.js` is Geyser, `upgrade.js` moves a server to another version, `packs.js` is modpacks and friend packs, `move.js` moves servers and worlds, `controls.js` turns buttons into commands, `automation.js` and `discord.js` do what they say, `updates.js` looks for a newer BlockDeck.
+- `src/main`: engine. `servers.js` runs servers, `versions.js` downloads them, `mods.js` is Modrinth, `tunnel.js` is playit.gg, `upnp.js` is router port forwarding, `backups.js` is zips, `bedrock.js` is Mojang's Bedrock server, `crossplay.js` is Geyser, `upgrade.js` moves a server to another version, `packs.js` is modpacks and friend packs, `move.js` moves servers and worlds, `controls.js` turns buttons into commands, `automation.js` and `discord.js` do what they say, `updates.js` looks for a newer BlockDeck, `playersaves.js` and `helper/` save the players, `texture.js` hands out texture packs.
 - `src/ui`: the window. It has no direct access to files or programs; it asks `main.js` through `preload.js`.
 - `src/ui/scene.js` draws the block world behind the glass, `glass.js` the lenses and motion. **Glass and motion** in the app switches both off; that is the default on PCs without a graphics chip.
-- `test/real-install.js`, `test/real-services.js`, `test/real-bedrock.js`, `test/real-crossplay.js`, `test/real-more.js`: manual checks against the live download sites.
+- `test/real-install.js`, `test/real-services.js`, `test/real-bedrock.js`, `test/real-crossplay.js`, `test/real-more.js`, `test/real-saves.js`: manual checks against the live download sites.
 
 Font: Rubik (SIL Open Font License). Icons: Phosphor (MIT). Their licenses are in `src/ui/licenses`.
 
